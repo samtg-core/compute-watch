@@ -1,0 +1,52 @@
+import importlib.util
+import sqlite3
+import time
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('observatory', __file__.replace('test_server.py', 'server.py'))
+s = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(s)
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        s.DB = sqlite3.connect(':memory:')
+        s.DB.row_factory = sqlite3.Row
+        s.DB.execute('CREATE TABLE events(id TEXT PRIMARY KEY,lane TEXT,at REAL,seen REAL,title TEXT,detail TEXT,ref TEXT)')
+        s.CURRENT.clear()
+
+    def test_utc_dates(self):
+        self.assertEqual(s.stamp('2026-10-16 22:00:00'), s.stamp('2026-10-16T22:00:00Z'))
+        self.assertEqual(s.stamp('bad'), 0)
+
+    def test_deduplicates(self):
+        for _ in range(3): s.event('plane','1',time.time(),'test','detail')
+        self.assertEqual(len(s.snapshot()['events']), 1)
+
+    def test_leases_not_inference(self):
+        value={'leases':[{'id':'lease1','memory_mb':100,'granted_at':time.time(),'status':'active'}], 'last_stats':'2026-10-16T22:00:00Z'}
+        with patch.object(s, 'api', return_value=value): s.resource(); s.resource()
+        events=s.snapshot()['events']
+        self.assertEqual(len(events),1)
+        self.assertIn('not an inference admission',events[0]['detail'])
+
+    def test_prompt_content_not_retained(self):
+        now=s.dt.datetime.now(s.ZoneInfo('Australia/Melbourne')).strftime('%Y-%m-%d %H:%M:%S,001')
+        log=f'{now} [x] INFO: Ollama prompt: 50000 tokens SECRET USER TEXT\n{now} [x] INFO: random SECRET\n'
+        with patch.object(s,'ssh',return_value=log): s.model_log()
+        rows=s.snapshot()['events']
+        self.assertEqual(len(rows),1)
+        self.assertNotIn('SECRET',str(rows))
+        self.assertIn('50000',rows[0]['detail'])
+
+    def test_comment_body_omitted(self):
+        row={'thread_id':1787,'comments':[{'id':1,'author':'sam','created_at':time.time(),'body':'PRIVATE MESSAGE'}]}
+        with patch.object(s,'api',return_value=row): s.plane()
+        self.assertNotIn('PRIVATE MESSAGE',str(s.snapshot()))
+
+    def test_bounded_history(self):
+        s.DB.execute('INSERT INTO events VALUES(?,?,?,?,?,?,?)',('old','plane',1,1,'x','x',None))
+        s.event('plane','new',time.time(),'x','x')
+        self.assertEqual(len(s.snapshot()['events']),1)
+
+if __name__=='__main__': unittest.main()

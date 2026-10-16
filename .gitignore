@@ -1,0 +1,9 @@
+state/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+*.sqlite*
+*.log
+*token*
+*key*
