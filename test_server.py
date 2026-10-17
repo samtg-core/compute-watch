@@ -15,6 +15,9 @@ class Tests(unittest.TestCase):
         s.DB.execute('CREATE TABLE events(id TEXT PRIMARY KEY,lane TEXT,at REAL,seen REAL,title TEXT,detail TEXT,ref TEXT)')
         s.CURRENT.clear()
 
+    def tearDown(self):
+        s.DB.close()
+
     def test_utc_dates(self):
         self.assertEqual(s.stamp('2026-10-16 22:00:00'), s.stamp('2026-10-16T22:00:00Z'))
         self.assertEqual(s.stamp('bad'), 0)
@@ -48,5 +51,35 @@ class Tests(unittest.TestCase):
         s.DB.execute('INSERT INTO events VALUES(?,?,?,?,?,?,?)',('old','plane',1,1,'x','x',None))
         s.event('plane','new',time.time(),'x','x')
         self.assertEqual(len(s.snapshot()['events']),1)
+
+    def test_busy_model_lane_does_not_hide_plane(self):
+        now=time.time()
+        s.event('plane','ticket',now-1000,'Ticket created','publication')
+        for i in range(300):
+            s.event('model',str(i),now+i,'Model event','metadata')
+        rows=s.snapshot()['events']
+        self.assertEqual(sum(r['lane']=='plane' for r in rows),1)
+        self.assertEqual(sum(r['lane']=='model' for r in rows),240)
+
+    def test_both_new_tickets_in_scope(self):
+        self.assertIn(('tickets',991),s.OBJECTS)
+        self.assertIn(('tickets',992),s.OBJECTS)
+
+    def test_load_and_disconnect_are_observations_not_job_outcomes(self):
+        now=s.dt.datetime.now(s.ZoneInfo('Australia/Melbourne')).strftime('%Y-%m-%d %H:%M:%S,001')
+        lines=[
+            'Loading qwen3.5:35b-a3b-coding-nvfp4 into Ollama (keep_alive=300)...',
+            'Auto-load failed for qwen3.5:35b-a3b-coding-nvfp4: timed out',
+            'Client disconnected during stream for qwen3.8:27b-mlx',
+            'Auto-load failed for another-model: PRIVATE exception body',
+        ]
+        with patch.object(s,'ssh',return_value='\n'.join(f'{now} [x] ERROR: {line}' for line in lines)):
+            s.model_log(); s.model_log()
+        rows=s.snapshot()['events']
+        self.assertEqual(len(rows),4)
+        self.assertNotIn('PRIVATE',str(rows))
+        self.assertTrue(any('residency not confirmed' in r['detail'] for r in rows))
+        self.assertTrue(any('job outcome not established' in r['detail'] for r in rows))
+        self.assertTrue(any('timed out' in r['detail'] for r in rows))
 
 if __name__=='__main__': unittest.main()

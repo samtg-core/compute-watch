@@ -25,7 +25,7 @@ DB = None
 KEY = ''
 PUBLIC = os.environ.get('OBSERVATORY_PUBLIC_URL', 'https://compute-watch.samtg.xyz').rstrip('/')
 PORT = int(os.environ.get('OBSERVATORY_PORT', '8846'))
-OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 778), ('tickets', 991), ('docs', 405)]
+OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 778), ('tickets', 991), ('tickets', 992), ('docs', 405)]
 
 def stamp(value):
     if isinstance(value, (float, int)):
@@ -191,6 +191,22 @@ def model_log():
         elif body.startswith('Ollama timings for '):
             title = 'Gateway · response timings'
             body = body[:350].replace('queued ~', 'residual wait estimate ~')
+        elif body.startswith('Loading ') and ' into Ollama ' in body:
+            match_model = re.match(r'Loading ([A-Za-z0-9_.:/-]{1,160}) into Ollama ', body)
+            if match_model:
+                title = 'Gateway · model load started'
+                body = match_model[1] + ' · request made; residency not confirmed'
+        elif body.startswith('Auto-load failed for '):
+            match_model = re.match(r'Auto-load failed for ([A-Za-z0-9_.:/-]{1,160}): ', body)
+            if match_model:
+                title = 'Gateway · model load failed'
+                reason = 'timed out' if body[match_model.end():].strip() == 'timed out' else 'error (details omitted)'
+                body = match_model[1] + ' · ' + reason + ' · provider/lease state requires reconciliation'
+        elif body.startswith('Client disconnected during stream for '):
+            match_model = re.fullmatch(r'Client disconnected during stream for ([A-Za-z0-9_.:/-]{1,160})', body)
+            if match_model:
+                title = 'Gateway · stream disconnected'
+                body = match_model[1] + ' · observer disconnected; job outcome not established'
         if not title:
             continue
         when = dt.datetime.strptime(match[1], '%Y-%m-%d %H:%M:%S,%f').replace(tzinfo=ZoneInfo('Australia/Melbourne')).timestamp()
@@ -202,8 +218,11 @@ def model_log():
 
 def snapshot():
     with LOCK:
+        # Busy model logs must not evict the quieter publication lane from the view.
+        rows = [dict(r) for lane in ('plane', 'agent', 'model')
+                for r in DB.execute('SELECT * FROM events WHERE lane=? ORDER BY at DESC LIMIT 240', (lane,))]
         return {'now': time.time(), 'sources': SOURCES.copy(), 'current': CURRENT.copy(),
-                'events': [dict(r) for r in DB.execute('SELECT * FROM events ORDER BY at DESC LIMIT 240')]}
+                'events': sorted(rows, key=lambda r: r['at'], reverse=True)}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):

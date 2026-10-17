@@ -38,7 +38,7 @@ Samcloud owns its durable activity and device/resource telemetry. Model-services
 
 Columns align by time, not proven causality. A residency lease is not an active inference slot. Prompt submission is not provider admission. Tool counts show activity, not useful completion. The native watcher currently samples every120seconds; other readers use15–30seconds. Gateway residual wait estimates are not authoritative queue measurements.
 
-The viewer keeps at most24hours and4000 events, showing the latest240. Bounded log tails can miss bursts. Authentication protects metadata; prompts, comment bodies and credentials are excluded from the display. State and logs are ignored by Git.
+The viewer keeps at most24hours and4000 events, showing the latest240 per lane. Bounded log tails can miss bursts. Gateway load-start, load-failure and stream-disconnect cards are observations, not proof of residency, cancellation or job completion. Load-error details are omitted. Authentication protects metadata; prompts, comment bodies and credentials are excluded from the display. State and logs are ignored by Git.
 
 ## Checks and operation
 
