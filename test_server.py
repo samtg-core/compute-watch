@@ -96,6 +96,17 @@ class Tests(unittest.TestCase):
         with patch.object(s,'tail',return_value=json.dumps(row)): s.agents()
         self.assertEqual(s.CURRENT['assistant']['turn_state'],'turn open (inference state unknown)')
 
+    def test_client_timeout_is_distinct_from_failed_turn_and_deduplicated(self):
+        row={'seat':'creative','plane':'same','key':'thread-1788','observed_at':time.time(),
+             'turn':{'type':'message.start'},'last_stale_stream':{
+                 'at':time.time(),'silent_seconds':1200,'threshold_seconds':1200}}
+        with patch.object(s,'tail',return_value=json.dumps(row)):
+            s.agents(); s.agents()
+        events=[e for e in s.snapshot()['events'] if 'watchdog' in e['title']]
+        self.assertEqual(len(events),1)
+        self.assertIn('logical job outcome unknown',events[0]['detail'])
+        self.assertEqual(s.CURRENT['creative']['turn_state'],'turn open (inference state unknown)')
+
     def test_turn_error_text_is_not_exposed(self):
         row={'seat':'assistant','observed_at':time.time(),
              'turn':{'type':'message.complete','error':'PRIVATE'}}

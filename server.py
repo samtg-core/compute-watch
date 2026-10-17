@@ -136,6 +136,12 @@ def agents():
         event('agent', f'{seat}/{row.get("out")}/{seq}/{receipt.get("status")}',
               row.get('event_file_mtime') or row['observed_at'], f'{seat} · {turn_state}',
               f'{row.get("key")} · receipt {receipt.get("status", "unknown")} · input {receipt.get("user_row_id", "—")} · event {seq} · {row.get("tools_this_turn", 0)} tools · latest {tool.get("name", "—")}')
+        stale = row.get('last_stale_stream') or {}
+        if stamp(stale.get('at')) >= time.time()-86400:
+            event('agent', f'{seat}/{row.get("plane")}/stale/{stale["at"]}', stale['at'],
+                  f'{seat} · client silence watchdog fired',
+                  f'{row.get("key")} · {stale.get("silent_seconds")}s without chunks · '
+                  'connection canceled by client; logical job outcome unknown')
     return min(r['observed_at'] for r in latest.values())
 
 def resource():
