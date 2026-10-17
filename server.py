@@ -25,7 +25,7 @@ DB = None
 KEY = ''
 PUBLIC = os.environ.get('OBSERVATORY_PUBLIC_URL', 'https://compute-watch.samtg.xyz').rstrip('/')
 PORT = int(os.environ.get('OBSERVATORY_PORT', '8846'))
-OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 778), ('tickets', 991), ('tickets', 992), ('docs', 405)]
+OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 774), ('tasks', 775), ('tasks', 778), ('tickets', 991), ('tickets', 992), ('docs', 405)]
 
 def stamp(value):
     if isinstance(value, (float, int)):

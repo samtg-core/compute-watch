@@ -66,6 +66,21 @@ class Tests(unittest.TestCase):
         self.assertIn(('tickets',991),s.OBJECTS)
         self.assertIn(('tickets',992),s.OBJECTS)
 
+    def test_family_followup_publications_are_visible_without_content(self):
+        def read(path):
+            if path not in ('tasks/774', 'tasks/775'):
+                return {'comments': []}
+            return {'thread_id':1778, 'comments':[{
+                'id':int(path.split('/')[1]), 'author':'hermes-assistant',
+                'created_at':time.time(), 'body':'PRIVATE FAMILY CONTENT'}]}
+        with patch.object(s,'api',side_effect=read):
+            s.plane(); s.plane()
+        rows=s.snapshot()['events']
+        self.assertEqual(len(rows),2)
+        self.assertEqual({r['ref'] for r in rows}, {
+            'https://cloud.samtg.xyz/tasks/774', 'https://cloud.samtg.xyz/tasks/775'})
+        self.assertNotIn('PRIVATE FAMILY CONTENT',str(rows))
+
     def test_completed_turn_does_not_inherit_streaming_receipt(self):
         row={'seat':'assistant','observed_at':time.time(),'key':'thread-1',
              'last_receipt':{'status':'streaming'},'last_event_seq':42,
