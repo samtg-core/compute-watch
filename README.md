@@ -7,6 +7,7 @@ A small read-only timeline for understanding agent work across delivery, client 
 - `server.py`, `index.html`, `app.js`, `style.css`: standalone Python standard-library service and browser UI.
 - `diagnostics/slice-host-monitor.py`: bounded macOS power, memory and crash-summary collector, independently runnable.
 - `diagnostics/test-provider-lifecycle-boundaries.py`: isolated stream deadline characterization against an identified services commit, with fake transport and no inference.
+- `diagnostics/test-model-load-boundary.py`: reproduces the pinned resolver's event-loop blockage and timeout-to-404 mapping with a fake provider, plus a responsive-worker control. Passing reproduces the defect; it does not qualify a fix.
 - `test_server.py` and `diagnostics/test-slice-host-monitor.py`: offline checks.
 
 ## Run
@@ -43,6 +44,8 @@ The viewer keeps at most24hours and4000 events, showing the latest240 per lane. 
 ## Checks and operation
 
 Run `python3 test_server.py`, `python3 diagnostics/test-slice-host-monitor.py` and `python3 diagnostics/test-provider-lifecycle-boundaries.py`. The lifecycle test needs the services Git object store; set `SERVICES_REPO` when it is not at the existing workspace path. Its five checks characterize a pinned method, not real-provider cancellation or recovery.
+
+Run `python3 diagnostics/test-model-load-boundary.py` for the three offline load-path characterization checks. It also supports `SERVICES_REPO` and reads the pinned Git object without importing or changing the services checkout.
 
 Wafer currently runs this checkout through LaunchAgent `xyz.samcloud.compute-observatory`. Its existing path is intentionally unchanged. The Slice host collector is already deployed separately; this repository holds its source, not a second installation. The existing native watcher remains an external input, not another copy to run here.
 
