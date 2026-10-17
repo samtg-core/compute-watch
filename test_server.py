@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sqlite3
 import time
 import unittest
@@ -64,6 +65,28 @@ class Tests(unittest.TestCase):
     def test_both_new_tickets_in_scope(self):
         self.assertIn(('tickets',991),s.OBJECTS)
         self.assertIn(('tickets',992),s.OBJECTS)
+
+    def test_completed_turn_does_not_inherit_streaming_receipt(self):
+        row={'seat':'assistant','observed_at':time.time(),'key':'thread-1',
+             'last_receipt':{'status':'streaming'},'last_event_seq':42,
+             'turn':{'type':'message.complete','status':'complete'}}
+        with patch.object(s,'tail',return_value=json.dumps(row)): s.agents()
+        self.assertEqual(s.CURRENT['assistant']['turn_state'],'turn complete')
+        self.assertEqual(s.CURRENT['assistant']['receipt'],'streaming')
+        self.assertIn('turn complete',s.snapshot()['events'][0]['title'])
+
+    def test_open_turn_does_not_claim_active_inference(self):
+        row={'seat':'assistant','observed_at':time.time(),
+             'turn':{'type':'message.start'}}
+        with patch.object(s,'tail',return_value=json.dumps(row)): s.agents()
+        self.assertEqual(s.CURRENT['assistant']['turn_state'],'turn open (inference state unknown)')
+
+    def test_turn_error_text_is_not_exposed(self):
+        row={'seat':'assistant','observed_at':time.time(),
+             'turn':{'type':'message.complete','error':'PRIVATE'}}
+        with patch.object(s,'tail',return_value=json.dumps(row)): s.agents()
+        self.assertEqual(s.CURRENT['assistant']['turn_state'],'turn ended with error')
+        self.assertNotIn('PRIVATE',str(s.snapshot()))
 
     def test_load_and_disconnect_are_observations_not_job_outcomes(self):
         now=s.dt.datetime.now(s.ZoneInfo('Australia/Melbourne')).strftime('%Y-%m-%d %H:%M:%S,001')

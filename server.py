@@ -116,16 +116,26 @@ def agents():
         seq = row.get('last_event_seq')
         receipt = row.get('last_receipt') or {}
         tool = row.get('last_tool') or {}
+        turn = row.get('turn') or {}
+        if turn.get('type') == 'message.complete':
+            turn_state = 'turn complete' if turn.get('status') == 'complete' else 'turn ended (status unknown)'
+            if turn.get('error_code') or turn.get('error'):
+                turn_state = 'turn ended with error'
+        elif turn.get('type') == 'message.start':
+            turn_state = 'turn open (inference state unknown)'
+        else:
+            turn_state = 'turn state unknown'
         summary = {'seat': seat, 'thread': row.get('key'), 'alive': row.get('alive'),
                    'observed': row['observed_at'], 'progress': row.get('event_file_mtime'),
                    'seq': seq, 'tools': row.get('tools_this_turn'),
                    'receipt': receipt.get('status', 'unknown'), 'tool': tool.get('name'),
+                   'turn_state': turn_state,
                    'input': receipt.get('user_row_id')}
         with LOCK:
             CURRENT[seat] = summary
         event('agent', f'{seat}/{row.get("out")}/{seq}/{receipt.get("status")}',
-              row.get('event_file_mtime') or row['observed_at'], f'{seat} · {receipt.get("status", "unknown")}',
-              f'{row.get("key")} · input {receipt.get("user_row_id", "—")} · event {seq} · {row.get("tools_this_turn", 0)} tools · latest {tool.get("name", "—")}')
+              row.get('event_file_mtime') or row['observed_at'], f'{seat} · {turn_state}',
+              f'{row.get("key")} · receipt {receipt.get("status", "unknown")} · input {receipt.get("user_row_id", "—")} · event {seq} · {row.get("tools_this_turn", 0)} tools · latest {tool.get("name", "—")}')
     return min(r['observed_at'] for r in latest.values())
 
 def resource():
