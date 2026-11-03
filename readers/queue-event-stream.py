@@ -32,7 +32,7 @@ def read_baseline(path):
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA query_only=ON');db.execute('BEGIN')
         cursor=db.execute('SELECT COALESCE(MAX(seq),0) FROM metadata_events').fetchone()[0]
-        requests=[dict(row) for row in db.execute('''SELECT e.id,e.state,g.owner,g.id AS grant_id
+        requests=[dict(row) for row in db.execute('''SELECT e.id,e.state,g.owner,g.id AS grant_id,g.resource
             FROM executions e JOIN grants g ON e.grant_id=g.id''')]
         db.rollback()
     return {'kind':'queue_baseline','observed_at':time.time(),'event_cursor':cursor,

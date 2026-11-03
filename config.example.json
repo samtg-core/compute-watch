@@ -1,0 +1,21 @@
+{
+  "api": "https://cloud.example.test/api/v1",
+  "auth_header": "/path/to/private/token.hdr",
+  "public_url": "https://compute.example.test",
+  "resource_types": [
+    "gpu",
+    "compute"
+  ],
+  "queues": [
+    {
+      "name": "host-a",
+      "route": "compute-host",
+      "service_id": "host-a/model-service",
+      "resource_ids": [
+        "host-a/gpu-0"
+      ],
+      "journal": "/Users/service/var/queue/queue.sqlite"
+    }
+  ],
+  "rails": []
+}

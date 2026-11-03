@@ -25,6 +25,10 @@ sys.path.insert(0, str(HERE))
 import history as history_store
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
+CONFIG_PATH = Path(os.environ.get('OBSERVATORY_CONFIG', str(Path.home()/'.config/samcloud/compute-watch.json'))).expanduser()
+CONFIG = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
+API_BASE = os.environ.get('SAMCLOUD_API', CONFIG.get('api', '')).rstrip('/')
+PLANE_URL = API_BASE.removesuffix('/api/v1')
 LOCK = threading.RLock()
 CHANGED = threading.Condition(LOCK)
 REVISION = 0
@@ -36,9 +40,9 @@ HISTORY_LOCK = threading.RLock()
 HISTORY_REVISION = 0
 KEY = ''
 STREAM_PROCESSES = set()
-PUBLIC = os.environ.get('OBSERVATORY_PUBLIC_URL', 'https://compute-watch.samtg.xyz').rstrip('/')
+PUBLIC = os.environ.get('OBSERVATORY_PUBLIC_URL', CONFIG.get('public_url','http://localhost:8846')).rstrip('/')
 PORT = int(os.environ.get('OBSERVATORY_PORT', '8846'))
-OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 774), ('tasks', 775), ('tasks', 778), ('tickets', 991), ('tickets', 992), ('docs', 405)]
+OBJECTS = [tuple(x) for x in CONFIG.get('objects',[])]
 
 def stamp(value):
     if isinstance(value, (float, int)):
@@ -52,8 +56,10 @@ def stamp(value):
         return 0
 
 def api(path):
-    auth = (ROOT / '.samcloud/token.hdr').read_text().strip().split(': ', 1)[1]
-    req = Request('https://cloud.samtg.xyz/api/v1/' + path, headers={'Authorization': auth})
+    if not API_BASE:
+        raise ValueError('Configure the registry API URL')
+    auth = Path(CONFIG.get('auth_header',str(ROOT/'.samcloud/token.hdr'))).expanduser().read_text().strip().split(': ',1)[1]
+    req = Request(API_BASE+'/' + path, headers={'Authorization': auth})
     with urlopen(req, timeout=8) as r:
         return json.load(r)
 
@@ -92,13 +98,15 @@ def changed():
 def save_projection(key):
     DB.execute('INSERT OR REPLACE INTO state_projection VALUES(?,?)',(key,json.dumps(CURRENT[key])))
 
-def queue_baseline(row,source_id):
+def queue_baseline(row,source_id,service_id=None):
     with LOCK:
-        CURRENT['queue']={'source_id':source_id,'baseline_cursor':row['event_cursor'],
-            'executions':{r['id']:{'state':r['state'],'owner':r['owner'],
-                                   'grant_id':r['grant_id']} for r in row['requests']},
+        state={'source_id':source_id,'service_id':service_id,'baseline_cursor':row['event_cursor'],
+            'executions':{r['id']:{'state':r['state'],'owner':r['owner'],'grant_id':r['grant_id'],
+                'resource_id':r.get('resource')} for r in row['requests']},
             'baseline_observed_at':row['observed_at']}
-        save_projection('queue');DB.commit()
+        CURRENT.setdefault('queues',{})[source_id]=state
+        CURRENT['queue']=state  # compatibility only; the UI uses the source-separated map
+        save_projection('queues');DB.commit()
 
 def source(name, cadence, fn):
     while True:
@@ -116,7 +124,7 @@ def source(name, cadence, fn):
                 changed()
         time.sleep(max(1, cadence - (time.time()-started)))
 
-def queue_event(row,source_id):
+def queue_event(row,source_id,service_id=None):
     """Only allowlisted committed service metadata reaches the viewer/history."""
     value=row['event']
     title=f'{value.get("owner") or "Capacity"} · {value["kind"]} {value.get("state") or "unknown"}'
@@ -128,20 +136,19 @@ def queue_event(row,source_id):
                         'call '+str(value['execution_id'])[:8] if value.get('execution_id') else None,
                         'event '+str(value['seq'])) if x)
     with LOCK:
-        state=CURRENT.setdefault('queue',{'executions':{},'source_id':source_id})
-        if state['source_id']!=source_id:
-            state={'executions':{},'source_id':source_id};CURRENT['queue']=state
+        state=CURRENT.setdefault('queues',{}).setdefault(source_id,{'executions':{},'source_id':source_id,'service_id':service_id})
+        CURRENT['queue']=state
         if value['kind']=='execution':
             previous=state['executions'].get(value['execution_id'],{}).get('seq',0)
             if value['seq']>max(state.get('baseline_cursor',0),previous):
                 state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
-                    'owner':value.get('owner'),'grant_id':value.get('grant_id')}
+                    'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource')}
         if value['seq']>state.get('last_event_seq',0):
             state['last_event_seq']=value['seq']
             state['last_event_at']=value['at']
-        save_projection('queue')
+        save_projection('queues')
         event('model',f'queue/{source_id}/{value["seq"]}',value['at'],title,detail,actor=value.get('owner'),
-              kind=value['kind'], metadata={**value, 'resource_id':value.get('resource_id') or value.get('resource'), 'service_id':history_store.MODEL_SERVICE,
+              kind=value['kind'], metadata={**value, 'resource_id':value.get('resource_id') or value.get('resource'), 'service_id':service_id,
                                            'requester_id':value.get('owner')})
 
 def rail_event(row,seat):
@@ -177,7 +184,8 @@ def rail_event(row,seat):
               thread=thread,actor='hermes-'+seat)
     changed()
 
-def rail_events(seat):
+def rail_events(setting):
+    seat=setting["name"]
     code=(HERE/'readers/rail-event-stream.py').read_text()
     while True:
         process=None
@@ -187,9 +195,8 @@ def rail_events(seat):
                     'SELECT file,value FROM rail_cursors WHERE seat=?',(seat,))}
             args=['python3','-u','-c',code,'--all','--cursors-json',json.dumps(cursors)]
             if not cursors:args.append('--baseline-existing')
-            target='cont-hermes-samcloud' if seat=='samcloud' else 'slice-containers'
-            if seat!='samcloud':
-                args=['/opt/homebrew/bin/docker','exec','--user','agent','cont-hermes-'+seat,*args]
+            target=setting['route']
+            args=[*setting.get('command_prefix',[]),*args]
             process=subprocess.Popen([str(ROOT/'samcloud/bin/sc-ssh'),
                         target+' -- '+shlex.join(args)],stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL,text=True,bufsize=1)
@@ -240,7 +247,7 @@ def plane_metadata(kind, envelope):
     label = (match[1]+' '+match[2]) if match else kind
     action = kind.split('.', 1)[-1]
     title = ' · '.join(v for v in (actor, label, action) if v)
-    ref = 'https://cloud.samtg.xyz/'+match[1]+'s/'+match[2] if match else None
+    ref = PLANE_URL+'/'+match[1]+'s/'+match[2] if match else None
     comment = payload.get('comment_id')
     detail = ('Comment '+str(comment)+' published' if type(comment) is int else 'Registry publication')
     metadata=history_store.dimensions(payload)
@@ -266,10 +273,10 @@ def plane_events():
         try:
             with LOCK:
                 saved=DB.execute('SELECT cursor FROM stream_cursors WHERE source=?',('plane',)).fetchone()
-            auth=(ROOT/'.samcloud/token.hdr').read_text().strip().split(': ',1)[1]
+            auth=Path(CONFIG.get('auth_header',str(ROOT/'.samcloud/token.hdr'))).expanduser().read_text().strip().split(': ',1)[1]
             headers={'Authorization':auth,'Accept':'text/event-stream'}
             if saved:headers['Last-Event-ID']=str(saved[0])
-            with urlopen(Request('https://cloud.samtg.xyz/api/v1/events',headers=headers),timeout=45) as response:
+            with urlopen(Request(API_BASE+'/events',headers=headers),timeout=45) as response:
                 frame={}
                 for raw in response:
                     line=raw.decode('utf-8','replace').rstrip('\r\n')
@@ -309,22 +316,24 @@ def plane_events():
             changed()
         time.sleep(5)
 
-def queue_events():
+def queue_events(setting):
     """One SSH event subscription, replayed by durable cursor on reconnect."""
-    journal=os.environ.get('OBSERVATORY_QUEUE_JOURNAL','')
-    if not journal.startswith('/Users/claude-services/var/samcloud-queue-rollouts/'):
-        with LOCK:SOURCES['queue']={'ok':False,'checked':time.time(),'error':'JournalNotConfigured'}
-        changed()
-        return
-    identity=hashlib.sha256(journal.encode()).hexdigest()
+    journal=setting['journal']
+    if not Path(journal).is_absolute():
+        raise ValueError('Absolute journal path required')
+    identity=setting.get('source_id') or hashlib.sha256(json.dumps([setting['route'],journal]).encode()).hexdigest()
+    source_name='queue:'+setting['name']
     code=(HERE/'readers/queue-event-stream.py').read_text()
+    with LOCK:
+        SOURCES[source_name]={'ok':False,'checked':time.time(),'mode':'event_stream','source_id':identity[:12],
+            'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[])}
     while True:
         process=None
         try:
             with LOCK:
                 cursor=DB.execute('SELECT cursor FROM stream_cursors WHERE source=?',(identity,)).fetchone()
                 after=cursor[0] if cursor else 0
-            remote='claude-services-slice -- '+shlex.join(['/usr/bin/python3','-u','-c',code,
+            remote=setting['route']+' -- '+shlex.join([setting.get('python','/usr/bin/python3'),'-u','-c',code,
                                                           '--journal',journal,'--after',str(after)])
             process=subprocess.Popen([str(ROOT/'samcloud/bin/sc-ssh'),remote],
                                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
@@ -333,30 +342,30 @@ def queue_events():
                 row=json.loads(line)
                 if row.get('kind')=='queue_baseline':
                     with LOCK:
-                        queue_baseline(row,identity[:12])
+                        queue_baseline(row,identity[:12],setting.get('service_id'))
                         with (STATE/'queue-events.jsonl').open('a') as output:
-                            output.write(json.dumps({'source':identity,**row})+'\n')
+                            output.write(json.dumps({'source':identity,'service_id':setting.get('service_id'),**row})+'\n')
                             output.flush();os.fsync(output.fileno())
                 if row.get('kind')=='queue_event':
-                    queue_event(row,identity[:12])
+                    queue_event(row,identity[:12],setting.get('service_id'))
                     # Archive every event, not just the bounded cards. Cursor
                     # follows archive+viewer commit; reconnect may duplicate raw
                     # rows after a crash, but (source,seq) remains idempotent.
                     with LOCK:
                         with (STATE/'queue-events.jsonl').open('a') as output:
-                            output.write(json.dumps({'source':identity,**row})+'\n')
+                            output.write(json.dumps({'source':identity,'service_id':setting.get('service_id'),**row})+'\n')
                             output.flush();os.fsync(output.fileno())
                         DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)',
                                    (identity,row['event']['seq']))
                         DB.commit()
                 with LOCK:
-                    SOURCES['queue']={'ok':True,'checked':time.time(),'sample':time.time(),
-                                      'mode':'event_stream','cursor':row.get('event',{}).get('seq',row.get('after'))}
+                    SOURCES[source_name]={'ok':True,'checked':time.time(),'sample':time.time(),
+                                      'source_id':identity[:12],'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[]),'mode':'event_stream','cursor':row.get('event',{}).get('seq',row.get('after'))}
                 changed()
             raise ConnectionError('Event subscription ended')
         except Exception as error:
             with LOCK:
-                SOURCES['queue']={**SOURCES.get('queue',{}),'ok':False,'checked':time.time(),
+                SOURCES[source_name]={**SOURCES.get(source_name,{}),'ok':False,'checked':time.time(),
                                   'error':type(error).__name__,'mode':'event_stream'}
             changed()
         finally:
@@ -381,7 +390,7 @@ def plane():
             event('plane', f'{kind}/{ident}/created', created,
                   f'{kind[:-1].title()} {ident} created',
                   f'Thread {row.get("thread_id", "—")} · assignee {row.get("assignee") or "—"} · creation is not delivery',
-                  f'https://cloud.samtg.xyz/{kind}/{ident}')
+                  f'{PLANE_URL}/{kind}/{ident}')
         for c in row.get('comments', []):
             cid = c.get('id')
             if cid is None:
@@ -395,7 +404,7 @@ def plane():
             event('plane', f'{kind}/{ident}/comment/{cid}', when,
                   f'{actor} · {kind[:-1]} {ident}',
                   f'Comment {cid} published · thread {row.get("thread_id", "—")} · content omitted',
-                  f'https://cloud.samtg.xyz/{kind}/{ident}')
+                  f'{PLANE_URL}/{kind}/{ident}')
     return time.time()
 
 def tail(path, limit=512000):
@@ -409,7 +418,7 @@ def tail(path, limit=512000):
 
 def agents():
     latest = {}
-    for line in tail(ROOT / '.samcloud/hermes-error-watch/watch.log').splitlines():
+    for line in tail(Path(CONFIG['legacy_agent_log']).expanduser()).splitlines():
         try:
             row = json.loads(line)
         except ValueError:
@@ -450,17 +459,16 @@ def agents():
                   'connection canceled by client; logical job outcome unknown')
     return min(r['observed_at'] for r in latest.values())
 
-def resource():
-    row = api('resources/claude-services-slice/gpu-0')
-    safe = {k: row.get(k) for k in ('id','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
+def resource_row(row):
+    safe = {k: row.get(k) for k in ('id','device_id','type','model','specs','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
     for name in ('leases','queue','unsettled'):
         safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb',
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
     with LOCK:
-        old = CURRENT.get('resource', {})
-        CURRENT['resource'] = safe
+        old = CURRENT.setdefault('resources',{}).get(row.get('id'),{})
+        CURRENT['resources'][row.get('id')]=safe
     old_ids = {x['id']: x for x in old.get('leases', [])}
     new_ids = {x['id']: x for x in safe['leases']}
     for ident, lease in new_ids.items():
@@ -474,6 +482,27 @@ def resource():
               f'{ident} · release time/cause not available')
     return stamp(row.get('last_stats'))
 
+def resource():
+    catalogue=api('resources')
+    if not isinstance(catalogue,list):
+        raise ValueError('Registry resource catalogue must be a list')
+    selected=[x for x in catalogue if x.get('type') in CONFIG.get('resource_types',['gpu','compute'])]
+    wanted=CONFIG.get('resource_ids')
+    if wanted is not None:
+        selected=[x for x in catalogue if x.get('id') in wanted]
+    visible=set()
+    for item in selected:
+        rid=item['id'];visible.add(rid)
+        try:
+            row=api('resources/'+rid);sample=resource_row(row)
+            with LOCK:SOURCES['resource:'+rid]={'ok':True,'checked':time.time(),'sample':sample}
+        except Exception as error:
+            with LOCK:SOURCES['resource:'+rid]={'ok':False,'checked':time.time(),'error':type(error).__name__}
+    with LOCK:
+        CURRENT['resources']={k:v for k,v in CURRENT.get('resources',{}).items() if k in visible}
+        CURRENT.pop('resource',None)
+    return time.time()
+
 def ssh(target, command):
     p = subprocess.run([str(ROOT/'samcloud/bin/sc-ssh'), f'{target} -- {command}'],
                        capture_output=True, timeout=12)
@@ -483,7 +512,7 @@ def ssh(target, command):
 
 def host():
     rows = []
-    for line in ssh('slice-core', 'tail -n 20 /Users/sam/Library/Logs/samcloud-slice-host/host.jsonl').splitlines():
+    for line in ssh(CONFIG['host']['route'],'tail -n 20 '+shlex.quote(CONFIG['host']['path'])).splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
@@ -494,7 +523,7 @@ def host():
         raise RuntimeError('No host sample')
     r = samples[-1]
     with LOCK:
-        CURRENT['host'] = {'utc': r['utc'], 'pressure': r.get('memory_pressure_level', {}).get('text', '').strip(),
+        CURRENT['host'] = {'resource_ids':CONFIG['host'].get('resource_ids',[]),'utc': r['utc'], 'pressure': r.get('memory_pressure_level', {}).get('text', '').strip(),
                            'swap': r.get('swap', {}).get('text', '').strip(), 'load': r.get('load_average'),
                            'boot': r.get('boot_id', {}).get('text', '').strip(),
                            'power': powers[-1].get('power', {}) if powers else {}}
@@ -502,7 +531,7 @@ def host():
 
 def model_log():
     # Bounded, read-only tail. Only allowlisted operational lines leave the collector.
-    text = ssh('claude-services-slice', 'tail -n 1000 /Users/claude-services/var/samcloud-services/logs/server.log')
+    text = ssh(CONFIG['legacy_gateway']['route'],'tail -n 1000 '+shlex.quote(CONFIG['legacy_gateway']['path']))
     for line in text.splitlines():
         match = re.match(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+) .*?(?:INFO|WARNING|ERROR): (.*)', line)
         if not match:
@@ -537,7 +566,7 @@ def model_log():
                 body = match_model[1] + ' · observer disconnected; job outcome not established'
         if not title:
             continue
-        when = dt.datetime.strptime(match[1], '%Y-%m-%d %H:%M:%S,%f').replace(tzinfo=ZoneInfo('Australia/Melbourne')).timestamp()
+        when = dt.datetime.strptime(match[1], '%Y-%m-%d %H:%M:%S,%f').replace(tzinfo=ZoneInfo(CONFIG.get('log_timezone','UTC'))).timestamp()
         if when < time.time()-86400:
             continue
         event('model', hashlib.sha256(line.encode()).hexdigest(), when, title, body + ' · unjoined')
@@ -681,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.flush()
             except (BrokenPipeError,ConnectionError,OSError):
                 return
-        files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript'),
+        files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app-v2.js', 'text/javascript'),
                  '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in files:
             return self.send(404, {})
@@ -722,19 +751,20 @@ def main():
                     if row.get('kind')=='rail_event':rail_event(row,row['seat'])
                     elif row.get('kind')=='queue_baseline':queue_baseline(row,row['source'][:12])
                     elif row.get('kind')=='queue_event':queue_event(row,row['source'][:12])
-    enabled = set(os.environ.get('OBSERVATORY_SOURCES', 'plane,agent,resource,host,gateway').split(','))
+    enabled = set(os.environ.get('OBSERVATORY_SOURCES', 'plane-events,rail-events,queue,resource').split(','))
     for name, cadence, fn in [('plane', 20, plane), ('agent', 5, agents), ('resource', 15, resource), ('host', 30, host), ('gateway', 20, model_log)]:
         if name=='plane' and 'plane-events' in enabled:continue
         if name=='agent' and 'rail-events' in enabled:continue
         if name=='gateway' and 'queue' in enabled:continue
-        if name not in enabled:
+        if name not in enabled or (name=='host' and not CONFIG.get('host')):
             continue
         threading.Thread(target=source, args=(name, cadence, fn), daemon=True).start()
     if 'queue' in enabled:
-        threading.Thread(target=queue_events,daemon=True).start()
+        for setting in CONFIG.get('queues',[]):
+            threading.Thread(target=queue_events,args=(setting,),daemon=True).start()
     if 'rail-events' in enabled:
-        for seat in ('creative','assistant','producer','samcloud'):
-            threading.Thread(target=rail_events,args=(seat,),daemon=True).start()
+        for setting in CONFIG.get('rails',[]):
+            threading.Thread(target=rail_events,args=(setting,),daemon=True).start()
     if 'plane-events' in enabled:
         threading.Thread(target=plane_events,daemon=True).start()
     threading.Thread(target=backfill_history,daemon=True).start()

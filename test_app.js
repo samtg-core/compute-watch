@@ -48,3 +48,25 @@ vm.runInContext('renderFilters()',context);
 assert.equal(elements.get('resource-filter').value,'obelisk/gpu-0');
 assert.equal(typeof elements.get('resource-filter').onchange,'function');
 console.log('5 resource/heartbeat browser checks passed');
+
+vm.runInContext('last='+JSON.stringify({sources:{
+  'resource:host-a/gpu':{ok:true,sample:now},'resource:host-b/gpu':{ok:true,sample:now},
+  'queue:host-a':{mode:'event_stream',ok:true,checked:now,source_id:'a',resource_ids:['host-a/gpu']},
+  'queue:host-b':{mode:'event_stream',ok:true,checked:now,source_id:'b',resource_ids:['host-b/gpu']},
+  history:{state:'ready'}},current:{resources:{
+    a:{id:'host-a/gpu',utilisation:{memory_used_mb:1024,memory_total_mb:8192},leases:[]},
+    b:{id:'host-b/gpu',utilisation:{memory_used_mb:2048,memory_total_mb:16384},leases:[]}},
+    queues:{a:{source_id:'a',executions:{a:{resource_id:'host-a/gpu',state:'running'}}},
+    b:{source_id:'b',executions:{b:{resource_id:'host-b/gpu',state:'queued'}}}}},runs:[]})+';',context);
+elements.get('resource-filter').value='';
+vm.runInContext('renderCurrent()',context);
+assert.equal(elements.get('compute-pools').children.length,2);
+assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='1 running / 1 queued'));
+elements.get('resource-filter').value='host-b/gpu';
+vm.runInContext('renderCurrent()',context);
+assert.equal(elements.get('compute-pools').children.length,1);
+assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='0 running / 1 queued'));
+vm.runInContext("last.sources['queue:host-b'].ok=false;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('compute-pools').children[0].children.some(x=>x.textContent.includes('coverage lost')));
+console.log('6 network/filter/coverage browser checks passed');

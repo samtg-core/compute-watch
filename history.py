@@ -7,7 +7,6 @@ import time
 
 IDENTIFIERS = ('service_id', 'resource_id', 'lease_id', 'job_id', 'execution_id',
                'grant_id', 'requester_id', 'work_session_id', 'state', 'event_type')
-MODEL_SERVICE = 'claude-services-slice/model-service'
 
 
 def dimensions(value):
@@ -56,7 +55,7 @@ def archived(row):
     kind = row.get('kind')
     if kind == 'queue_event':
         e = row['event']; source = row.get('source', 'unknown')[:12]
-        meta = dimensions({**e, 'resource_id': e.get('resource_id') or e.get('resource'), 'service_id': MODEL_SERVICE, 'requester_id': e.get('owner')})
+        meta = dimensions({**e, 'resource_id': e.get('resource_id') or e.get('resource'), 'service_id': row.get('service_id'), 'requester_id': e.get('owner')})
         return dict(id=f'model:queue/{source}/{e["seq"]}', lane='model', at=e['at'],
                     title=f'{e.get("owner") or "Model service"} · {e["kind"]} {e.get("state") or ""}',
                     detail=' · '.join(str(x) for x in (e.get('model'), e.get('state'),

@@ -14,3 +14,13 @@
 
 Validation: the history/server unit suite and shipped-browser checks exercise
 resource separation, unjoined events, paging, safe metadata and heartbeat visibility.
+
+### Network overview
+
+- Discover registry-visible compute pools instead of fixing the current view to
+  one resource. One compute selector covers current cards and retained history.
+- Keep independent configured model journals and source coverage per host;
+  missing coverage is explicit.
+- Move fleet URLs, SSH routes, service identities, host logs, rail routes and
+  journal paths into private deployment JSON, with a generic tracked example.
+- Collapse unjoined agent history so it does not obscure the compute overview.

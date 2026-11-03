@@ -20,6 +20,12 @@ class Tests(unittest.TestCase):
         s.DB.execute('CREATE TABLE event_dimensions(event_id TEXT PRIMARY KEY,thread_id INTEGER,actor TEXT)')
         s.DB.execute('CREATE TABLE state_projection(key TEXT PRIMARY KEY,value TEXT)')
         s.CURRENT.clear()
+        self.old_config=s.CONFIG
+        s.CONFIG={'legacy_agent_log':'/example/watch.log','legacy_gateway':{'route':'example-host','path':'/example/model.log'}}
+        self.addCleanup(setattr,s,'CONFIG',self.old_config)
+        self.old_objects=s.OBJECTS
+        s.OBJECTS=[('tickets',991),('tickets',992),('tasks',774),('tasks',775)]
+        self.addCleanup(setattr,s,'OBJECTS',self.old_objects)
 
     def tearDown(self):
         s.DB.close()
@@ -82,10 +88,36 @@ class Tests(unittest.TestCase):
         value={'leases':[{'id':'unity','service_id':'host/unity-service','memory_mb':100,
             'granted_at':time.time(),'status':'active'}], 'queue':[], 'unsettled':[],
             'expiry_policy':'hold','last_stats':time.time()}
-        with patch.object(s,'api',return_value=value):s.resource()
+        s.resource_row(dict(value,id='host/gpu'))
         self.assertIn('unity-service',s.snapshot()['events'][0]['title'])
         self.assertNotIn('residency',s.snapshot()['events'][0]['title'])
-        self.assertEqual(s.CURRENT['resource']['leases'][0]['service_id'],'host/unity-service')
+        self.assertEqual(s.CURRENT['resources']['host/gpu']['leases'][0]['service_id'],'host/unity-service')
+
+    def test_discovery_is_resource_agnostic_and_partial_failure_keeps_last_sample(self):
+        s.CONFIG={'resource_types':['gpu','compute']}
+        rows=[{'id':'new-host/metal','type':'gpu'},{'id':'another-host/gpu','type':'compute'},{'id':'headset/seat','type':'accelerator'}]
+        def read(path):
+            if path=='resources':return rows
+            if path=='resources/new-host/metal':return dict(rows[0],last_stats=time.time(),leases=[])
+            raise RuntimeError('unreachable')
+        s.CURRENT['resources']={'another-host/gpu':{'id':'another-host/gpu','last_stats':1}}
+        with patch.object(s,'api',side_effect=read):s.resource()
+        self.assertEqual(set(s.CURRENT['resources']),{'new-host/metal','another-host/gpu'})
+        self.assertEqual(s.CURRENT['resources']['another-host/gpu']['last_stats'],1)
+        self.assertFalse(s.SOURCES['resource:another-host/gpu']['ok'])
+
+    def test_two_journals_do_not_overwrite_each_other_or_share_service_attribution(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            base={'kind':'execution','seq':1,'at':time.time(),'owner':'tester','state':'running','model':'text'}
+            for source,host in [('a','host-a'),('b','host-b')]:
+                s.queue_event({'event':dict(base,execution_id='call-'+source,grant_id='grant-'+source,resource=host+'/gpu')},source,host+'/model-service')
+            self.assertEqual(set(s.CURRENT['queues']),{'a','b'})
+            self.assertEqual(s.CURRENT['queues']['a']['executions']['call-a']['resource_id'],'host-a/gpu')
+            rows=s.history_store.query(s.HISTORY_DB,resource='host-b/gpu')['events']
+            self.assertEqual(rows[0]['service_id'],'host-b/model-service')
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
 
     def test_history_endpoint_parameters_are_bounded(self):
         s.HISTORY_DB=s.history_store.connect(':memory:')
@@ -101,8 +133,8 @@ class Tests(unittest.TestCase):
         value={'leases':[], 'queue':[], 'unsettled':[{'lease_id':'held-exact',
             'service_id':'host/model-service','memory_mb':5700,
             'expired_at':'2026-10-24T09:20:30Z'}]}
-        with patch.object(s,'api',return_value=value):s.resource()
-        row=s.CURRENT['resource']['unsettled'][0]
+        s.resource_row(dict(value,id='host/gpu'))
+        row=s.CURRENT['resources']['host/gpu']['unsettled'][0]
         self.assertEqual(row['id'],'held-exact')
         self.assertEqual(row['lease_id'],'held-exact')
         self.assertEqual(row['expired_at'],'2026-10-24T09:20:30Z')
@@ -186,7 +218,7 @@ class Tests(unittest.TestCase):
 
     def test_leases_not_inference(self):
         value={'leases':[{'id':'lease1','memory_mb':100,'granted_at':time.time(),'status':'active'}], 'last_stats':'2026-10-16T22:00:00Z'}
-        with patch.object(s, 'api', return_value=value): s.resource(); s.resource()
+        s.resource_row(dict(value,id='host/gpu')); s.resource_row(dict(value,id='host/gpu'))
         events=s.snapshot()['events']
         self.assertEqual(len(events),1)
         self.assertIn('not an inference admission',events[0]['detail'])
