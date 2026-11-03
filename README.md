@@ -142,8 +142,9 @@ Raw captures are retained. The display filter does not change service reporting.
 ### Source control and deployment
 
 This directory is its own Git repository. Commit the viewer, bundled metadata
-readers, offline checks, run catalogue and supervision notes together. It currently
-has no Git remote configured; a local commit is not an off-machine backup.
+readers, offline checks, run catalogue and supervision notes together. The canonical private source is
+https://github.com/samtg-core/compute-watch. Publish source changes through the
+Samcloud GitHub token broker with tokens scoped to that repository.
 Private state/, viewer credentials, databases, captured journals and logs are
 ignored and must stay outside commits. The workspace supplies its existing
 samcloud/bin/sc-ssh and scoped .samcloud/token.hdr; credentials are never bundled.
