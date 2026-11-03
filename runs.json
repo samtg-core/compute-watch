@@ -1,0 +1,20 @@
+[
+  {
+    "id": "mixed-6h-20261022",
+    "title": "Last run · six-hour mixed work · 22 Oct",
+    "start": 1792638286.403554,
+    "end": 1792659886.403554,
+    "status": "closed · occupancy target not met; observed completion target met",
+    "ref": "https://cloud.samtg.xyz/docs/456",
+    "results": "720/720 fresh samples; 518 (71.94%) at ≥80% compute. 131/131 new service executions complete + 1 carry-in. 10/10 new native turns complete + 1 carry-in, four actual scopes. Runtime completion is not content acceptance."
+  },
+  {
+    "id": "run5-cache-20261019",
+    "title": "Run 5 · cache returns · 19 Oct",
+    "start": 1792411403.52156,
+    "end": 1792422203.52156,
+    "status": "closed · cache validation",
+    "ref": "https://cloud.samtg.xyz/docs/431",
+    "results": "83.33% of 360 fresh samples at ≥80% compute; 52/52 service requests and 6/6 native turns complete. No active CI sampled; not mixed-build qualification."
+  }
+]

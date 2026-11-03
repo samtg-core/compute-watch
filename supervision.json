@@ -1,0 +1,26 @@
+{
+  "updated": "2026-11-03T20:46:15.761054+00:00",
+  "role": "Codex reviews Hermes Samcloud's image-service implementation, coordinates Wafer adoption of the shared compute lifecycle, and owns isolated Obelisk setup/model exploration. The viewer records evidence; it never dispatches or repairs workloads.",
+  "primary_work": "https://cloud.samtg.xyz/tickets/996",
+  "architecture": "https://cloud.samtg.xyz/docs/450",
+  "check_interval_seconds": null,
+  "next_evidence": [
+    "Hermes image-service:54aebac independently passes85 offline tests and the existing intake/cleanup/principal/reference probes. Next: locked cold Mechanical-Past M1 exclusive run under provisioned executor identity with measured envelope and exact publication/readback/cleanup/release receipts.",
+    "Wafer: common compute-jobs95c4e96, reviewed Unity launcher02d1908, useful compress/Blender/Unity runs and exact returns credited. Unity needs no new licence coordination. Descendant observation limits and future memory overlap qualification remain explicit.",
+    "Obelisk: isolated128GiB pool and dedicated principals, first27B tool-file success. Larger-model initial trials were setup failures; interrupted-session binding refusal is recorded. Inspect exact current controller/job evidence rather than replaying accepted work.",
+    "Compute-watch: resource filters use explicit IDs; heartbeats are hidden by default consistently; current detailed journal and host readers cover Slice. Other hosts may have registry-only coverage."
+  ],
+  "operating_notes": [
+    "Inspect new artefacts before nudging. Distinguish queued work, active inference, tool waits and ended turns.",
+    "Unknown observation is not a failed worker. A completed turn does not close its holder.",
+    "Routine deployment belongs to the worker; manual rescue exposes a platform papercut.",
+    "Preserve real work and ordinary CI. No automatic restart, cancellation, model probe or peer post from the recorder.",
+    "Keep shared awareness distinct from an assignment: watcher delivery is not ownership of the ask.",
+    "Close fixed windows honestly, seal their evidence and update runs.json; never infer acceptance from event counts alone.",
+    "Vision restoration accepted for one observed cycle on3dd3ed79: file787 ffde690b complete, owned backend/process absent, exact2021c844 released and both pointers retired, preserved textaa7e043a complete. Evidence450/c767. Do not rerun this finished probe. Generation, sustained mixed occupancy and foreign-service VLM in-flight handoff remain separate; focus returns to Hermes-owned image-service implementation.",
+    "Town Hall thread1793/ticket999: Sam explicitly requested no subscription into this working chat. One response10281 posted; own watcher removed and binding703 closed. Keep image-service focus; inspect selectively for concrete coordination faults, no reply loop or automatic new workers.",
+    "25 October: Sam explicitly parked half-hour supervision. LaunchAgent xyz.samtg.hermes-samcloud-progress disabled and booted out; no automatic re-enable. Normal Samcloud listener and compute telemetry remain unchanged.",
+    "Sam25October: treat producer-claude stale memory and validation/correction loops as a hypothesis, not a fact. Peer tickets are context, not automatic assignments. Check date/current evidence/ownership before new work; retain image-service stages as the anchor. Do not alter memory or rails based only on the suspicion."
+  ],
+  "scheduled_reviews_enabled": false
+}

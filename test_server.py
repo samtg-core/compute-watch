@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import hashlib
+import hmac
 import sqlite3
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -11,9 +14,11 @@ spec.loader.exec_module(s)
 
 class Tests(unittest.TestCase):
     def setUp(self):
-        s.DB = sqlite3.connect(':memory:')
+        s.DB = sqlite3.connect(':memory:',check_same_thread=False)
         s.DB.row_factory = sqlite3.Row
         s.DB.execute('CREATE TABLE events(id TEXT PRIMARY KEY,lane TEXT,at REAL,seen REAL,title TEXT,detail TEXT,ref TEXT)')
+        s.DB.execute('CREATE TABLE event_dimensions(event_id TEXT PRIMARY KEY,thread_id INTEGER,actor TEXT)')
+        s.DB.execute('CREATE TABLE state_projection(key TEXT PRIMARY KEY,value TEXT)')
         s.CURRENT.clear()
 
     def tearDown(self):
@@ -23,9 +28,161 @@ class Tests(unittest.TestCase):
         self.assertEqual(s.stamp('2026-10-16 22:00:00'), s.stamp('2026-10-16T22:00:00Z'))
         self.assertEqual(s.stamp('bad'), 0)
 
+    def test_registry_nested_publication_metadata_omits_content(self):
+        meta=s.plane_metadata('task.commented',{'target':'task:840','timestamp':123,
+            'author':'WRONG OUTER','data':{'id':840,'comment_id':1923,'author':'hermes-creative',
+                'thread_id':1777,'body':'PRIVATE','prompt':'PRIVATE'}})
+        self.assertEqual(meta['title'],'hermes-creative · task 840 · commented')
+        self.assertEqual(meta['ref'],'https://cloud.samtg.xyz/tasks/840')
+        self.assertEqual(meta['thread_id'],1777)
+        self.assertEqual(meta['source_at'],123)
+        self.assertNotIn('PRIVATE',str(meta))
+        self.assertNotIn('WRONG OUTER',str(meta))
+
+    def test_health_report_is_a_service_heartbeat_without_invented_resource(self):
+        meta=s.plane_metadata('health.reported',{'target':'obelisk/model-service',
+            'data':{'status':200,'token':'PRIVATE'}})
+        self.assertEqual(meta['metadata']['service_id'],'obelisk/model-service')
+        self.assertIn('heartbeat',meta['title'])
+        self.assertNotIn('resource_id',meta['metadata'])
+        self.assertNotIn('PRIVATE',str(meta))
+
+    def test_resource_and_heartbeat_query_parameters_reach_history(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            for ident,kind,resource in [('work','execution','obelisk/gpu-0'),('health','health.reported','obelisk/gpu-0'),('other','execution','slice/gpu-0')]:
+                s.history_store.put(s.HISTORY_DB,dict(id=ident,lane='model',at=1,title='test',
+                    detail='test',kind=kind,metadata={'resource_id':resource}))
+            query={'start':['0'],'end':['2'],'resource':['obelisk/gpu-0']}
+            self.assertEqual([e['id'] for e in s.history_result(query)['events']],['work'])
+            self.assertEqual(len(s.history_result(dict(query,heartbeats=['1']))['events']),2)
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
+
+    def test_doc_creator_and_missing_thread_are_not_guessed(self):
+        meta=s.plane_metadata('doc.created',{'target':'doc:417','data':{'source':'hermes-creative'}})
+        self.assertEqual(meta['title'],'hermes-creative · doc 417 · created')
+        self.assertIsNone(meta['thread_id'])
+        self.assertIsNone(meta['source_at'])
+        self.assertEqual(meta['ref'],'https://cloud.samtg.xyz/docs/417')
+
+    def test_unknown_target_cannot_create_external_link(self):
+        meta=s.plane_metadata('service.changed',{'target':'https://evil.example','data':{}})
+        self.assertIsNone(meta['ref'])
+
+    def test_lease_event_keeps_service_and_ids_without_secrets(self):
+        meta=s.plane_metadata('lease.queued',{'data':{'lease_id':'lease1',
+            'resource_id':'host/gpu','service_id':'host/image-service','memory_mb':100,
+            'prompt':'PRIVATE','service_token':'PRIVATE'}})
+        self.assertEqual(meta['metadata']['lease_id'],'lease1')
+        self.assertEqual(meta['metadata']['service_id'],'host/image-service')
+        self.assertNotIn('PRIVATE',str(meta))
+
+    def test_unity_reservation_is_not_called_model_residency(self):
+        value={'leases':[{'id':'unity','service_id':'host/unity-service','memory_mb':100,
+            'granted_at':time.time(),'status':'active'}], 'queue':[], 'unsettled':[],
+            'expiry_policy':'hold','last_stats':time.time()}
+        with patch.object(s,'api',return_value=value):s.resource()
+        self.assertIn('unity-service',s.snapshot()['events'][0]['title'])
+        self.assertNotIn('residency',s.snapshot()['events'][0]['title'])
+        self.assertEqual(s.CURRENT['resource']['leases'][0]['service_id'],'host/unity-service')
+
+    def test_history_endpoint_parameters_are_bounded(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            for params in ({'start':['nan']},{'limit':['2001']},{'before':['{}']}):
+                with self.assertRaises(ValueError):s.history_result(params)
+            result=s.history_result({'start':['0'],'end':['1']})
+            self.assertEqual(result['events'],[])
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
+
+    def test_unsettled_summary_lease_id_is_preserved(self):
+        value={'leases':[], 'queue':[], 'unsettled':[{'lease_id':'held-exact',
+            'service_id':'host/model-service','memory_mb':5700,
+            'expired_at':'2026-10-24T09:20:30Z'}]}
+        with patch.object(s,'api',return_value=value):s.resource()
+        row=s.CURRENT['resource']['unsettled'][0]
+        self.assertEqual(row['id'],'held-exact')
+        self.assertEqual(row['lease_id'],'held-exact')
+        self.assertEqual(row['expired_at'],'2026-10-24T09:20:30Z')
+        self.assertIsNone(row['status'])  # summary omits wire status
+
     def test_deduplicates(self):
         for _ in range(3): s.event('plane','1',time.time(),'test','detail')
         self.assertEqual(len(s.snapshot()['events']), 1)
+
+    def test_committed_queue_events_are_idempotent_and_omit_extra_content(self):
+        row={'kind':'queue_event','event':{'seq':7,'kind':'execution','at':time.time(),
+             'owner':'creative','state':'running','model':'text','grant_id':'grant',
+             'execution_id':'execution','resource':'host/gpu','reason':None,'prompt':'PRIVATE'}}
+        s.queue_event(row,'source');s.queue_event(row,'source')
+        rows=s.snapshot()['events']
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['lane'],'model')
+        self.assertNotIn('PRIVATE',str(rows))
+        self.assertIn('event 7',rows[0]['detail'])
+        with patch.object(s,'event') as emit:
+            s.queue_event(row,'other-source')
+        self.assertEqual(emit.call_args.kwargs['metadata']['resource_id'],'host/gpu')
+
+    def test_rail_state_is_folded_from_events_and_thread_is_filterable(self):
+        base={'kind':'rail_event','observed_at':time.time(),'thread':1789,
+              'file':'out1.jsonl','identity':'device:inode'}
+        s.rail_event({**base,'offset':1,'event':{'type':'message.start'}},'producer')
+        s.rail_event({**base,'offset':2,'event':{'type':'tool.complete','tool_id':'t'}},'producer')
+        s.rail_event({**base,'offset':3,'event':{'type':'message.complete','status':'complete'}},'producer')
+        current=s.CURRENT['producer@1789']
+        self.assertEqual(current['turn_state'],'turn complete')
+        self.assertEqual(current['tools'],1)
+        self.assertIsNone(current['alive'])  # event activity is not process health
+        self.assertEqual({r['thread_id'] for r in s.snapshot()['events']},{1789})
+        s.rail_event({**base,'offset':2,'event':{'type':'tool.complete','tool_id':'t'}},'producer')
+        self.assertEqual(current['turn_state'],'turn complete')
+        self.assertEqual(current['tools'],1)  # replay cannot double-count or regress state
+
+    def test_service_replay_cannot_regress_a_completed_execution(self):
+        value={'kind':'execution','execution_id':'call','grant_id':'grant','owner':'creative',
+               'model':'text','at':time.time(),'reason':None}
+        s.queue_event({'event':{**value,'seq':2,'state':'complete'}},'source')
+        s.queue_event({'event':{**value,'seq':1,'state':'running'}},'source')
+        self.assertEqual(s.CURRENT['queue']['executions']['call']['state'],'complete')
+
+    def test_authenticated_sse_pushes_on_commit_without_browser_polling(self):
+        from urllib.request import Request,urlopen
+        from urllib.error import HTTPError
+        from http.server import ThreadingHTTPServer
+        closed=threading.Event()
+        class Handler(s.Handler):
+            def do_GET(self):
+                try:super().do_GET()
+                finally:closed.set()
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        server.daemon_threads=True
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        url='http://127.0.0.1:'+str(server.server_port)+'/api/stream'
+        token=hmac.new(s.KEY.encode(),b'viewer-cookie-v1',hashlib.sha256).hexdigest()
+        try:
+            with self.assertRaises(HTTPError) as error:urlopen(url,timeout=2)
+            self.assertEqual(error.exception.code,401)
+            error.exception.close()
+            closed.clear()
+            with urlopen(Request(url,headers={'Cookie':'viewer='+token}),timeout=2) as response:
+                self.assertEqual(response.readline(),b'event: state\n')
+                self.assertTrue(response.readline().startswith(b'data: '))
+                self.assertEqual(response.readline(),b'\n')
+                s.event('model','pushed',time.time(),'pushed','commit-driven')
+                self.assertEqual(response.readline(),b'event: state\n')
+                state=json.loads(response.readline()[6:])
+                self.assertTrue(any(r['id']=='model:pushed' for r in state['events']))
+        finally:
+            # Finish the streaming handler while its DB still exists. Closing
+            # a browser need not wake the server until the next pushed write.
+            for i in range(5):
+                s.event('model','disconnect-'+str(i),time.time(),'disconnect','test')
+                if closed.wait(.1):break
+            self.assertTrue(closed.is_set())
+            server.shutdown();server.server_close()
 
     def test_leases_not_inference(self):
         value={'leases':[{'id':'lease1','memory_mb':100,'granted_at':time.time(),'status':'active'}], 'last_stats':'2026-10-16T22:00:00Z'}

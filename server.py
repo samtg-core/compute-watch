@@ -1,5 +1,6 @@
 """Read-only patchwork viewer. No inference, dispatch, receipts or remediation."""
 import datetime as dt
+import atexit
 import hashlib
 import hmac
 import json
@@ -7,22 +8,34 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
+import signal
 import sqlite3
 import subprocess
 import threading
 import time
+import sys
+from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import history as history_store
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
 LOCK = threading.RLock()
+CHANGED = threading.Condition(LOCK)
+REVISION = 0
 SOURCES = {}
 CURRENT = {}
 DB = None
+HISTORY_DB = None
+HISTORY_LOCK = threading.RLock()
+HISTORY_REVISION = 0
 KEY = ''
+STREAM_PROCESSES = set()
 PUBLIC = os.environ.get('OBSERVATORY_PUBLIC_URL', 'https://compute-watch.samtg.xyz').rstrip('/')
 PORT = int(os.environ.get('OBSERVATORY_PORT', '8846'))
 OBJECTS = [('tasks', 840), ('tasks', 777), ('tasks', 773), ('tasks', 774), ('tasks', 775), ('tasks', 778), ('tickets', 991), ('tickets', 992), ('docs', 405)]
@@ -44,13 +57,48 @@ def api(path):
     with urlopen(req, timeout=8) as r:
         return json.load(r)
 
-def event(lane, key, when, title, detail, ref=None):
+def event(lane, key, when, title, detail, ref=None, *, thread=None, actor=None,
+          metadata=None, kind='event', event_id=None):
+    global REVISION, HISTORY_REVISION
+    ident = event_id or lane + ':' + str(key)
+    if HISTORY_DB is not None:
+        with HISTORY_LOCK:
+            history_store.put(HISTORY_DB, dict(id=ident, lane=lane,
+                at=stamp(when) or time.time(), title=title, detail=detail, ref=ref,
+                thread_id=thread, actor=actor, metadata=metadata or {}, kind=kind))
+            HISTORY_DB.commit()
+            if kind != 'capacity':
+                HISTORY_REVISION += 1
     with LOCK:
-        DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',
-                   (lane + ':' + str(key), lane, stamp(when) or time.time(), time.time(), title, detail, ref))
+        inserted=DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',
+                   (ident, lane, stamp(when) or time.time(), time.time(), title, detail, ref))
+        if thread is not None or actor is not None:
+            DB.execute('INSERT OR REPLACE INTO event_dimensions VALUES(?,?,?)',
+                       (ident,thread,actor))
         DB.execute('DELETE FROM events WHERE seen < ?', (time.time()-86400,))
         DB.execute('DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY seen DESC LIMIT 4000)')
+        DB.execute('DELETE FROM event_dimensions WHERE event_id NOT IN (SELECT id FROM events)')
         DB.commit()
+        if inserted.rowcount:
+            REVISION += 1
+            CHANGED.notify_all()
+
+def changed():
+    global REVISION
+    with CHANGED:
+        REVISION += 1
+        CHANGED.notify_all()
+
+def save_projection(key):
+    DB.execute('INSERT OR REPLACE INTO state_projection VALUES(?,?)',(key,json.dumps(CURRENT[key])))
+
+def queue_baseline(row,source_id):
+    with LOCK:
+        CURRENT['queue']={'source_id':source_id,'baseline_cursor':row['event_cursor'],
+            'executions':{r['id']:{'state':r['state'],'owner':r['owner'],
+                                   'grant_id':r['grant_id']} for r in row['requests']},
+            'baseline_observed_at':row['observed_at']}
+        save_projection('queue');DB.commit()
 
 def source(name, cadence, fn):
     while True:
@@ -59,12 +107,270 @@ def source(name, cadence, fn):
             sample = fn()
             with LOCK:
                 SOURCES[name] = {'ok': True, 'checked': time.time(), 'sample': sample or time.time(), 'cadence': cadence}
+                changed()
         except Exception as e:
             # Never log HTTP bodies, credentials, prompts or tool results.
             with LOCK:
                 prior = SOURCES.get(name, {})
                 SOURCES[name] = {**prior, 'ok': False, 'checked': time.time(), 'cadence': cadence, 'error': type(e).__name__}
+                changed()
         time.sleep(max(1, cadence - (time.time()-started)))
+
+def queue_event(row,source_id):
+    """Only allowlisted committed service metadata reaches the viewer/history."""
+    value=row['event']
+    title=f'{value.get("owner") or "Capacity"} · {value["kind"]} {value.get("state") or "unknown"}'
+    reason=value.get('reason')
+    if reason and value['kind']=='grant' and value['state']!='queued' and reason not in ('yield_requested','release_requested'):
+        reason='last handoff: '+reason
+    detail=' · '.join(str(x) for x in (value.get('model'),reason,
+                        'grant '+str(value['grant_id'])[:8] if value.get('grant_id') else None,
+                        'call '+str(value['execution_id'])[:8] if value.get('execution_id') else None,
+                        'event '+str(value['seq'])) if x)
+    with LOCK:
+        state=CURRENT.setdefault('queue',{'executions':{},'source_id':source_id})
+        if state['source_id']!=source_id:
+            state={'executions':{},'source_id':source_id};CURRENT['queue']=state
+        if value['kind']=='execution':
+            previous=state['executions'].get(value['execution_id'],{}).get('seq',0)
+            if value['seq']>max(state.get('baseline_cursor',0),previous):
+                state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
+                    'owner':value.get('owner'),'grant_id':value.get('grant_id')}
+        if value['seq']>state.get('last_event_seq',0):
+            state['last_event_seq']=value['seq']
+            state['last_event_at']=value['at']
+        save_projection('queue')
+        event('model',f'queue/{source_id}/{value["seq"]}',value['at'],title,detail,actor=value.get('owner'),
+              kind=value['kind'], metadata={**value, 'resource_id':value.get('resource_id') or value.get('resource'), 'service_id':history_store.MODEL_SERVICE,
+                                           'requester_id':value.get('owner')})
+
+def rail_event(row,seat):
+    value=row['event'];typ=value['type'];thread=row['thread'];now=row['observed_at']
+    key=f'rail/{seat}/{thread}/{row["file"]}/{row["identity"]}/{row["offset"]}/{typ}'
+    note=('source time' if typ=='rail.fifo_written' else 'observation time; native frame has no wall time')
+    with LOCK:
+        ident=f'{seat}@{thread}'
+        a=CURRENT.setdefault(ident,{'seat':seat,'thread':'thread-'+str(thread),
+                                    'alive':None,'receipt':'unknown','tools':0})
+        file_key=row['file']+'/'+row['identity']
+        cursors=a.setdefault('event_cursors',{})
+        if row['offset']<=cursors.get(file_key,-1):return
+        cursors[file_key]=row['offset']
+        a.update(observed=now,progress=now,mode='event_stream',source='rail:'+seat)
+        if typ=='observer.baseline':
+            value_turn=value.get('turn') or {}
+            a['turn_state']=('turn complete' if value_turn.get('status')=='complete' else
+                             'turn ended with error' if value_turn.get('status')=='error' else
+                             'turn open (inference state separate)' if value_turn.get('type')=='message.start'
+                             else 'holder ready; no active turn evidenced')
+            receipt=value.get('receipt') or {}
+            a.update(receipt=receipt.get('status','unknown'),input=receipt.get('user_row_id'))
+            a['tools']=value.get('tools')
+        elif typ=='client.ready':a['turn_state']='holder ready; no active turn evidenced'
+        elif typ=='client.accepted':a.update(receipt=value.get('status'),input=value.get('user_row_id'))
+        elif typ=='message.start':a.update(turn_state='turn open (inference state separate)',tools=0)
+        elif typ=='message.complete':a['turn_state']='turn complete' if value.get('status')=='complete' else 'turn ended (see terminal status)'
+        elif typ=='tool.complete':a['tools']=(a.get('tools') or 0)+1
+        save_projection(ident);DB.commit()
+        event('agent',key,value.get('source_at') or now,f'{seat}@{thread} · {typ}',
+              f'Thread {thread} · {value.get("status") or ""} · {note}',
+              thread=thread,actor='hermes-'+seat)
+    changed()
+
+def rail_events(seat):
+    code=(HERE/'readers/rail-event-stream.py').read_text()
+    while True:
+        process=None
+        try:
+            with LOCK:
+                cursors={r[0]:json.loads(r[1]) for r in DB.execute(
+                    'SELECT file,value FROM rail_cursors WHERE seat=?',(seat,))}
+            args=['python3','-u','-c',code,'--all','--cursors-json',json.dumps(cursors)]
+            if not cursors:args.append('--baseline-existing')
+            target='cont-hermes-samcloud' if seat=='samcloud' else 'slice-containers'
+            if seat!='samcloud':
+                args=['/opt/homebrew/bin/docker','exec','--user','agent','cont-hermes-'+seat,*args]
+            process=subprocess.Popen([str(ROOT/'samcloud/bin/sc-ssh'),
+                        target+' -- '+shlex.join(args)],stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,text=True,bufsize=1)
+            STREAM_PROCESSES.add(process)
+            for line in process.stdout:
+                row=json.loads(line)
+                if row.get('kind')=='rail_event':
+                    rail_event(row,seat)
+                    with LOCK:
+                        with (STATE/'rail-events.jsonl').open('a') as output:
+                            output.write(json.dumps({'seat':seat,**row})+'\n')
+                            output.flush();os.fsync(output.fileno())
+                elif row.get('kind')=='rail_cursor':
+                    with LOCK:
+                        DB.execute('INSERT OR REPLACE INTO rail_cursors VALUES(?,?,?)',
+                                   (seat,row['key'],json.dumps(row['cursor'])))
+                        DB.commit()
+                with LOCK:
+                    previous=SOURCES.get('rail:'+seat,{})
+                    SOURCES['rail:'+seat]={**{k:v for k,v in previous.items() if k!='error'},'ok':True,'checked':time.time(),'sample':time.time(),
+                        'mode':'event_stream','scope':'all rail threads',
+                        'threads':row.get('threads',previous.get('threads'))}
+                changed()
+            raise ConnectionError('Rail event stream ended')
+        except Exception as error:
+            with LOCK:
+                SOURCES['rail:'+seat]={**SOURCES.get('rail:'+seat,{}),'ok':False,
+                    'checked':time.time(),'mode':'event_stream','error':type(error).__name__}
+            changed()
+        finally:
+            if process is not None:
+                if process.poll() is None:process.terminate()
+                process.wait();STREAM_PROCESSES.discard(process)
+        time.sleep(5)  # reconnect only; no periodic state read
+
+def plane_metadata(kind, envelope):
+    """Allowlisted publication metadata from the registry's SSE envelope."""
+    payload = envelope.get('data')
+    if not isinstance(payload, dict):
+        payload = {}
+    actor = next((payload.get(k) for k in ('author', 'actor', 'source', 'username', 'by')
+                  if isinstance(payload.get(k), str) and payload.get(k)), None)
+    thread = payload.get('thread_id')
+    if type(thread) is not int:
+        thread = None
+    target = envelope.get('target')
+    match = re.fullmatch(r'(doc|task|ticket):([1-9][0-9]*)', target or '') if isinstance(target, str) else None
+    label = (match[1]+' '+match[2]) if match else kind
+    action = kind.split('.', 1)[-1]
+    title = ' · '.join(v for v in (actor, label, action) if v)
+    ref = 'https://cloud.samtg.xyz/'+match[1]+'s/'+match[2] if match else None
+    comment = payload.get('comment_id')
+    detail = ('Comment '+str(comment)+' published' if type(comment) is int else 'Registry publication')
+    metadata=history_store.dimensions(payload)
+    metadata['event_type']=kind
+    if kind == 'health.reported':
+        if not metadata.get('service_id') and isinstance(target,str) and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',target):
+            metadata['service_id']=target
+        title=(metadata.get('service_id') or 'Service')+' · heartbeat'
+        detail='Service health report; not a compute measurement or job completion'
+    if kind.startswith('lease.'):
+        if not metadata.get('lease_id') and isinstance(payload.get('id'),str):
+            metadata.update(history_store.dimensions({'lease_id':payload['id']}))
+        title=(metadata.get('service_id') or 'Unattributed service')+' · '+kind
+        detail=' · '.join(str(x) for x in (metadata.get('lease_id'),metadata.get('resource_id'),
+                      str(metadata['memory_mb'])+' MB' if 'memory_mb' in metadata else None) if x)
+        detail=detail or 'Registry lease event; source did not provide join IDs'
+    return {'actor':actor, 'thread_id':thread, 'source_at':stamp(envelope.get('timestamp')) or None,
+            'title':title, 'detail':detail+' · content omitted', 'ref':ref, 'metadata':metadata}
+
+def plane_events():
+    """Identity-visible registry SSE, without subscribing/receipting any object."""
+    while True:
+        try:
+            with LOCK:
+                saved=DB.execute('SELECT cursor FROM stream_cursors WHERE source=?',('plane',)).fetchone()
+            auth=(ROOT/'.samcloud/token.hdr').read_text().strip().split(': ',1)[1]
+            headers={'Authorization':auth,'Accept':'text/event-stream'}
+            if saved:headers['Last-Event-ID']=str(saved[0])
+            with urlopen(Request('https://cloud.samtg.xyz/api/v1/events',headers=headers),timeout=45) as response:
+                frame={}
+                for raw in response:
+                    line=raw.decode('utf-8','replace').rstrip('\r\n')
+                    with LOCK:
+                        SOURCES['plane']={'ok':True,'checked':time.time(),'sample':time.time(),
+                            'mode':'event_stream','scope':'registry events visible to codex; no new subscriptions'}
+                    changed()
+                    if line.startswith(':'):continue
+                    if ':' in line:
+                        name,value=line.split(':',1);frame[name]=value.lstrip()
+                    elif not line and frame:
+                        kind=frame.get('event','unknown');cursor=frame.get('id')
+                        data=json.loads(frame.get('data','{}'))
+                        if isinstance(data,dict) and cursor and str(cursor).isdigit():
+                            meta=plane_metadata(kind,data)
+                            actor=meta['actor'];thread=meta['thread_id']
+                            event('model' if kind.startswith('lease.') else 'plane','registry/'+str(cursor),meta['source_at'] or time.time(),
+                                  meta['title'],meta['detail']+' · registry event '+str(cursor),meta['ref'],
+                                  thread=thread,actor=actor, metadata=meta['metadata'],kind=kind,
+                                  event_id='plane:registry/'+str(cursor))
+                            with LOCK:
+                                with (STATE/'plane-events.jsonl').open('a') as output:
+                                    output.write(json.dumps({'kind':'plane_event','cursor':int(cursor),
+                                        'event_type':kind,'source_at':meta['source_at'],
+                                        'observed_at':time.time(),'thread_id':thread,'actor':actor,
+                                        'ref':meta['ref'],'title':meta['title'],'detail':meta['detail'],
+                                        'metadata':meta['metadata']})+'\n')
+                                    output.flush();os.fsync(output.fileno())
+                                DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)',('plane',int(cursor)))
+                                DB.commit()
+                        frame={}
+            raise ConnectionError('Registry SSE ended')
+        except Exception as error:
+            with LOCK:
+                SOURCES['plane']={**SOURCES.get('plane',{}),'ok':False,
+                    'checked':time.time(),'mode':'event_stream','error':type(error).__name__}
+            changed()
+        time.sleep(5)
+
+def queue_events():
+    """One SSH event subscription, replayed by durable cursor on reconnect."""
+    journal=os.environ.get('OBSERVATORY_QUEUE_JOURNAL','')
+    if not journal.startswith('/Users/claude-services/var/samcloud-queue-rollouts/'):
+        with LOCK:SOURCES['queue']={'ok':False,'checked':time.time(),'error':'JournalNotConfigured'}
+        changed()
+        return
+    identity=hashlib.sha256(journal.encode()).hexdigest()
+    code=(HERE/'readers/queue-event-stream.py').read_text()
+    while True:
+        process=None
+        try:
+            with LOCK:
+                cursor=DB.execute('SELECT cursor FROM stream_cursors WHERE source=?',(identity,)).fetchone()
+                after=cursor[0] if cursor else 0
+            remote='claude-services-slice -- '+shlex.join(['/usr/bin/python3','-u','-c',code,
+                                                          '--journal',journal,'--after',str(after)])
+            process=subprocess.Popen([str(ROOT/'samcloud/bin/sc-ssh'),remote],
+                                      stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+            STREAM_PROCESSES.add(process)
+            for line in process.stdout:
+                row=json.loads(line)
+                if row.get('kind')=='queue_baseline':
+                    with LOCK:
+                        queue_baseline(row,identity[:12])
+                        with (STATE/'queue-events.jsonl').open('a') as output:
+                            output.write(json.dumps({'source':identity,**row})+'\n')
+                            output.flush();os.fsync(output.fileno())
+                if row.get('kind')=='queue_event':
+                    queue_event(row,identity[:12])
+                    # Archive every event, not just the bounded cards. Cursor
+                    # follows archive+viewer commit; reconnect may duplicate raw
+                    # rows after a crash, but (source,seq) remains idempotent.
+                    with LOCK:
+                        with (STATE/'queue-events.jsonl').open('a') as output:
+                            output.write(json.dumps({'source':identity,**row})+'\n')
+                            output.flush();os.fsync(output.fileno())
+                        DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)',
+                                   (identity,row['event']['seq']))
+                        DB.commit()
+                with LOCK:
+                    SOURCES['queue']={'ok':True,'checked':time.time(),'sample':time.time(),
+                                      'mode':'event_stream','cursor':row.get('event',{}).get('seq',row.get('after'))}
+                changed()
+            raise ConnectionError('Event subscription ended')
+        except Exception as error:
+            with LOCK:
+                SOURCES['queue']={**SOURCES.get('queue',{}),'ok':False,'checked':time.time(),
+                                  'error':type(error).__name__,'mode':'event_stream'}
+            changed()
+        finally:
+            if process is not None:
+                if process.poll() is None:process.terminate()
+                process.wait()
+                STREAM_PROCESSES.discard(process)
+        time.sleep(5)  # transport reconnect only, not queue/state polling
+
+def close_streams():
+    for process in tuple(STREAM_PROCESSES):
+        if process.poll() is None:process.terminate()
+
+atexit.register(close_streams)
 
 def plane():
     # Durable object comments, not ephemeral event-bus history. Fixed scope for v0.
@@ -130,7 +436,7 @@ def agents():
                    'seq': seq, 'tools': row.get('tools_this_turn'),
                    'receipt': receipt.get('status', 'unknown'), 'tool': tool.get('name'),
                    'turn_state': turn_state,
-                   'input': receipt.get('user_row_id')}
+                   'input': receipt.get('user_row_id'),'mode':'sampled','sample_cadence':900}
         with LOCK:
             CURRENT[seat] = summary
         event('agent', f'{seat}/{row.get("out")}/{seq}/{receipt.get("status")}',
@@ -146,8 +452,12 @@ def agents():
 
 def resource():
     row = api('resources/claude-services-slice/gpu-0')
-    safe = {k: row.get(k) for k in ('utilisation', 'last_stats', 'status', 'available_memory_mb')}
-    safe['leases'] = [{k: lease.get(k) for k in ('id', 'memory_mb', 'granted_at', 'status')} for lease in row.get('leases', [])]
+    safe = {k: row.get(k) for k in ('id','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
+    for name in ('leases','queue','unsettled'):
+        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb',
+                      'granted_at','created_at','status','queue_position','settled_at','expired_at')},
+                          id=lease.get('id') or lease.get('lease_id'))
+                      for lease in row.get(name, [])]
     with LOCK:
         old = CURRENT.get('resource', {})
         CURRENT['resource'] = safe
@@ -155,8 +465,10 @@ def resource():
     new_ids = {x['id']: x for x in safe['leases']}
     for ident, lease in new_ids.items():
         if ident not in old_ids:
-            event('model', ident, lease['granted_at'], 'Slice · residency lease observed',
-                  f'{ident} · {lease["memory_mb"]} MB reserved · not an inference admission')
+            event('model', ident, lease['granted_at'],
+                  (lease.get('service_id') or 'Unattributed service')+' · reservation observed',
+                  f'{ident} · {lease["memory_mb"]} MB reserved · not an inference admission or proof of execution',
+                  kind='resource.observed', metadata={**lease,'lease_id':ident,'resource_id':row.get('id')})
     for ident in old_ids.keys()-new_ids.keys():
         event('model', f'{ident}/absent/{int(time.time())}', time.time(), 'Lease no longer in active snapshot',
               f'{ident} · release time/cause not available')
@@ -236,9 +548,57 @@ def snapshot():
     with LOCK:
         # Busy model logs must not evict the quieter publication lane from the view.
         rows = [dict(r) for lane in ('plane', 'agent', 'model')
-                for r in DB.execute('SELECT * FROM events WHERE lane=? ORDER BY at DESC LIMIT 240', (lane,))]
-        return {'now': time.time(), 'sources': SOURCES.copy(), 'current': CURRENT.copy(),
-                'events': sorted(rows, key=lambda r: r['at'], reverse=True)}
+                for r in DB.execute('''SELECT e.*,d.thread_id,d.actor FROM events e
+                    LEFT JOIN event_dimensions d ON d.event_id=e.id
+                    WHERE lane=? ORDER BY at DESC LIMIT 240''', (lane,))]
+        return {'now': time.time(), 'revision':REVISION,'sources': SOURCES.copy(), 'current': CURRENT.copy(),
+                'events': sorted(rows, key=lambda r: r['at'], reverse=True),
+                'history_revision':HISTORY_REVISION,'runs':run_catalog(),
+                'supervision':json.loads((HERE/'supervision.json').read_text())}
+
+
+def run_catalog():
+    try:
+        return json.loads((HERE/'runs.json').read_text())
+    except (OSError,ValueError):
+        return []
+
+
+def history_result(query):
+    def value(name, default=None):
+        return query.get(name,[default])[0]
+    before=json.loads(value('before')) if value('before') else None
+    if before is not None and (not isinstance(before,list) or len(before)!=2 or
+                              type(before[0]) not in (int,float) or not isinstance(before[1],str)):
+        raise ValueError('Invalid cursor')
+    with HISTORY_LOCK:
+        if HISTORY_DB is None:
+            return {'events':[],'more':False,'counts':{},'services':[],'resources':[],
+                    'coverage':{'note':'History index unavailable'}}
+        return history_store.query(HISTORY_DB,start=float(value('start',0)),
+            end=float(value('end',time.time())),limit=int(value('limit',300)),before=before,
+            service=value('service'),actor=value('actor'),thread=value('thread'),resource=value('resource'),
+            capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1')
+
+
+def backfill_history():
+    global HISTORY_REVISION
+    db=history_store.connect(STATE/'history.sqlite')
+    with LOCK:
+        SOURCES['history']={'ok':True,'state':'indexing','checked':time.time(),'sample':time.time()}
+    try:
+        history_store.import_archives(db,[STATE/name for name in (
+            'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl')])
+        with LOCK:
+            SOURCES['history']={'ok':True,'state':'ready','checked':time.time(),'sample':time.time(),
+                'note':'Indexed retained event archives; old missing identifiers remain unknown'}
+        HISTORY_REVISION+=1
+    except Exception as error:
+        with LOCK:
+            SOURCES['history']={'ok':False,'state':'partial','checked':time.time(),
+                'error':type(error).__name__,'note':'Import stopped; raw archives untouched'}
+    finally:
+        db.close();changed()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -285,18 +645,55 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, {'ok': True}, cookie=f'viewer={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400{secure}')
 
     def do_GET(self):
+        path=urlsplit(self.path)
+        if path.path in ('/api/history','/api/history/export'):
+            if not self.allowed():return self.send(401,{'error':'unlock required'})
+            try:
+                params=parse_qs(path.query)
+                if path.path.endswith('/export'):params['limit']=['2000']
+                result=history_result(params)
+                result['export_note']='Metadata page only; follow next cursor for more' if path.path.endswith('/export') else None
+                return self.send(200,result)
+            except (ValueError,TypeError,OverflowError):
+                return self.send(400,{'error':'Invalid history query'})
         if self.path == '/health':
             return self.send(200, {'viewer': 'up', 'note': 'Not a statement about observed systems'})
         if self.path == '/api/state':
             return self.send(200, snapshot()) if self.allowed() else self.send(401, {'error': 'unlock required'})
-        files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+        if self.path == '/api/stream':
+            if not self.allowed():return self.send(401,{'error':'unlock required'})
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Accel-Buffering','no')
+            self.end_headers()
+            try:
+                while True:
+                    current=snapshot()
+                    revision=current['revision']
+                    self.wfile.write(('event: state\ndata: '+json.dumps(current)+'\n\n').encode())
+                    self.wfile.flush()
+                    while True:
+                        with CHANGED:
+                            updated=CHANGED.wait_for(lambda:REVISION!=revision,20)
+                        if updated:break
+                        self.wfile.write(b': transport heartbeat\n\n')
+                        self.wfile.flush()
+            except (BrokenPipeError,ConnectionError,OSError):
+                return
+        files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript'),
+                 '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in files:
             return self.send(404, {})
         name, kind = files[self.path]
         self.send(200, (HERE/name).read_bytes(), kind)
 
 def main():
-    global DB, KEY
+    global DB, KEY, HISTORY_DB
+    def stop(signum,frame):
+        close_streams()
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM,stop)
     os.umask(0o077)
     STATE.mkdir(mode=0o700, exist_ok=True)
     keyfile = STATE/'viewer-key'
@@ -306,11 +703,41 @@ def main():
     DB = sqlite3.connect(STATE/'timeline.sqlite', check_same_thread=False)
     DB.row_factory = sqlite3.Row
     DB.execute('CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,lane TEXT,at REAL,seen REAL,title TEXT,detail TEXT,ref TEXT)')
+    DB.execute('CREATE TABLE IF NOT EXISTS stream_cursors(source TEXT PRIMARY KEY,cursor INTEGER NOT NULL)')
+    DB.execute('CREATE TABLE IF NOT EXISTS rail_cursors(seat TEXT,file TEXT,value TEXT,PRIMARY KEY(seat,file))')
+    DB.execute('CREATE TABLE IF NOT EXISTS event_dimensions(event_id TEXT PRIMARY KEY,thread_id INTEGER,actor TEXT)')
+    DB.execute('CREATE TABLE IF NOT EXISTS state_projection(key TEXT PRIMARY KEY,value TEXT)')
+    HISTORY_DB=history_store.connect(STATE/'history.sqlite')
+    CURRENT.update({r[0]:json.loads(r[1]) for r in DB.execute('SELECT key,value FROM state_projection')})
+    if not CURRENT:
+        # One-time migration from our existing metadata archives. Subsequent
+        # restarts restore the event-derived projection, not a new worker poll.
+        for filename in ('rail-events.jsonl','queue-events.jsonl'):
+            path=STATE/filename
+            if not path.exists():continue
+            with path.open() as source_file:
+                for line in source_file:
+                    if not line.endswith('\n'):break
+                    row=json.loads(line)
+                    if row.get('kind')=='rail_event':rail_event(row,row['seat'])
+                    elif row.get('kind')=='queue_baseline':queue_baseline(row,row['source'][:12])
+                    elif row.get('kind')=='queue_event':queue_event(row,row['source'][:12])
     enabled = set(os.environ.get('OBSERVATORY_SOURCES', 'plane,agent,resource,host,gateway').split(','))
     for name, cadence, fn in [('plane', 20, plane), ('agent', 5, agents), ('resource', 15, resource), ('host', 30, host), ('gateway', 20, model_log)]:
+        if name=='plane' and 'plane-events' in enabled:continue
+        if name=='agent' and 'rail-events' in enabled:continue
+        if name=='gateway' and 'queue' in enabled:continue
         if name not in enabled:
             continue
         threading.Thread(target=source, args=(name, cadence, fn), daemon=True).start()
+    if 'queue' in enabled:
+        threading.Thread(target=queue_events,daemon=True).start()
+    if 'rail-events' in enabled:
+        for seat in ('creative','assistant','producer','samcloud'):
+            threading.Thread(target=rail_events,args=(seat,),daemon=True).start()
+    if 'plane-events' in enabled:
+        threading.Thread(target=plane_events,daemon=True).start()
+    threading.Thread(target=backfill_history,daemon=True).start()
     ThreadingHTTPServer((os.environ.get('OBSERVATORY_BIND', '0.0.0.0'), PORT), Handler).serve_forever()
 
 if __name__ == '__main__':
