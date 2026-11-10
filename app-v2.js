@@ -40,7 +40,8 @@ for(const r of resources){
  card.append(safe('div',(u.compute_pct==null?'Compute telemetry unknown':u.compute_pct+'% reported compute')+' · '+fresh+' · '+age(sample),'small'));
  const rows=executions.filter(e=>e.resource_id===r.id),sources=journals.filter(([,v])=>(v.resource_ids||[]).includes(r.id));
  card.append(safe('div',sources.length?(freshness(sources[0][0],90)==='connected'?rows.filter(e=>e.state==='running').length+' running / '+rows.filter(e=>e.state==='queued').length+' queued · journal connected':'Current execution state unknown · journal '+freshness(sources[0][0],90)):'Inference journal not collected','small'));
- const h=last.current.host;if(h&&(h.resource_ids||[]).includes(r.id))card.append(safe('div','Host pressure '+(h.pressure==='1'?'normal':h.pressure==='2'?'warning':h.pressure==='4'?'critical':'unknown')+' · '+freshness('host',90),'small'));
+ const hosts=Object.values(last.current.hosts||(last.current.host?{host:{source:'host',...last.current.host}}:{}));
+ for(const h of hosts.filter(h=>(h.resource_ids||[]).includes(r.id))){const used=/used = ([0-9.]+[KMGT]?)/.exec(h.swap||'');card.append(safe('div','Host pressure '+(h.pressure==='1'?'normal':h.pressure==='2'?'warning':h.pressure==='4'?'critical':'unknown')+' · swap used '+(used?used[1]:'unknown')+' · '+freshness(h.source||'host',90),'small'))}
  pools.append(card);
 }
 if(!resources.length)pools.append(safe('div','No current resource snapshot for this selection. Historical events may still exist.','small'));
@@ -55,7 +56,7 @@ else for(const a of agents.sort((a,b)=>(b.observed||0)-(a.observed||0))){
  e.append(safe('strong',a.seat+' · '+a.thread),safe('div',coverage+' · '+(a.turn_state??'turn state unknown'),'small'),safe('div','Receipt '+a.receipt+' · input '+(a.input??'—')+' · '+(a.tools??'—')+' tools','small'),safe('div','Last evidenced activity '+age(a.observed)+' · quiet is not failure','small'));$('agents').append(e);
 }
 $('clock').textContent=new Date().toLocaleTimeString();
-$('plane-status').textContent='Coverage: '+Object.keys(last.sources).filter(k=>k!=='history').map(k=>k+': '+freshness(k,k==='host'?90:60)).join(' / ')+'. Sources are scoped; missing journal coverage is unknown.';
+$('plane-status').textContent='Coverage: '+Object.keys(last.sources).filter(k=>k!=='history').map(k=>k+': '+freshness(k,k.startsWith('host')?90:60)).join(' / ')+'. Sources are scoped; missing journal coverage is unknown.';
 }
 
 function renderHistory(){if(!historyData)return;const range=selectedRange($('window').value,Date.now()/1000,last?.runs||[]),c=historyData.coverage||{},total=Object.values(historyData.counts||{}).reduce((a,b)=>a+b,0);$('history-status').textContent=`${last?.sources.history?.state||'Index status unknown'} · retained ${date(c.first)} → ${date(c.last)} · ${historyData.events.length} of ${total} matching events loaded${historyData.more?' (older pages available)':''}. Capacity ticks ${$('capacity').checked?'included':'hidden, not discarded'}.`;

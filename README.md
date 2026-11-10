@@ -69,7 +69,13 @@ Config fields:
 - rails: optional name, route and command_prefix argv for native journal readers.
   Their process route is deployment configuration, not a resource association.
 - host: optional existing sample-log route, path and resource_ids. Host pressure
-  appears only on explicitly linked pool cards.
+  and swap used appear only on explicitly linked pool cards.
+- hosts: optional list of further host sample logs, each with name, route, path
+  and resource_ids, for one host lane per machine. Each is its own source
+  (`host:<name>`) with its own freshness, so a stale or missing log on one host
+  never shows as another host's reading. The log is JSON lines whose
+  `host_sample` rows carry `memory_pressure_level` and `swap` text, as written
+  by the macOS host-evidence monitor.
 - Optional legacy readers use objects, legacy_agent_log and legacy_gateway
   configuration; they are disabled in the normal event-stream deployment.
 - log_timezone describes legacy log timestamps; default UTC.
