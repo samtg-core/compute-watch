@@ -1,5 +1,16 @@
 # Compute watch changes
 
+## 2026-11-10
+
+- One host lane per machine: an optional `hosts` list beside the single `host`
+  entry. Each lane is its own `host:<name>` source, linked to pool cards only by
+  its explicit resource_ids, and the card now shows swap used next to pressure.
+  The existing `host` entry and its source name are unchanged.
+
+Validation: a server test for two lanes that keep separate samples, legacy
+`host`, and a failed read that keeps the last sample; browser checks for
+per-card pressure, swap and freshness, and the legacy shape.
+
 ## 2026-11-04
 
 - Track the retained metadata history, browser UI, run catalogue, supervision

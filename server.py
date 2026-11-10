@@ -510,9 +510,18 @@ def ssh(target, command):
         raise RuntimeError('SSH observation failed')
     return p.stdout.decode(errors='replace')
 
-def host():
+def host_configs():
+    """Configured host sample logs as (source name, setting). The single legacy
+    `host` entry keeps its source name; each `hosts` entry is `host:<name>`."""
+    rows=[('host',CONFIG['host'])] if CONFIG.get('host') else []
+    for setting in CONFIG.get('hosts',[]):
+        rows.append(('host:'+setting['name'],setting))
+    return rows
+
+def host(setting=None, source_name='host'):
+    setting=setting or CONFIG['host']
     rows = []
-    for line in ssh(CONFIG['host']['route'],'tail -n 20 '+shlex.quote(CONFIG['host']['path'])).splitlines():
+    for line in ssh(setting['route'],'tail -n 20 '+shlex.quote(setting['path'])).splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
@@ -522,11 +531,14 @@ def host():
     if not samples:
         raise RuntimeError('No host sample')
     r = samples[-1]
+    value = {'source':source_name,'resource_ids':setting.get('resource_ids',[]),'utc': r['utc'], 'pressure': r.get('memory_pressure_level', {}).get('text', '').strip(),
+             'swap': r.get('swap', {}).get('text', '').strip(), 'load': r.get('load_average'),
+             'boot': r.get('boot_id', {}).get('text', '').strip(),
+             'power': powers[-1].get('power', {}) if powers else {}}
     with LOCK:
-        CURRENT['host'] = {'resource_ids':CONFIG['host'].get('resource_ids',[]),'utc': r['utc'], 'pressure': r.get('memory_pressure_level', {}).get('text', '').strip(),
-                           'swap': r.get('swap', {}).get('text', '').strip(), 'load': r.get('load_average'),
-                           'boot': r.get('boot_id', {}).get('text', '').strip(),
-                           'power': powers[-1].get('power', {}) if powers else {}}
+        CURRENT.setdefault('hosts',{})[source_name] = value
+        if source_name == 'host':
+            CURRENT['host'] = value
     return stamp(r['utc'])
 
 def model_log():
@@ -756,9 +768,12 @@ def main():
         if name=='plane' and 'plane-events' in enabled:continue
         if name=='agent' and 'rail-events' in enabled:continue
         if name=='gateway' and 'queue' in enabled:continue
-        if name not in enabled or (name=='host' and not CONFIG.get('host')):
+        if name not in enabled or name=='host':
             continue
         threading.Thread(target=source, args=(name, cadence, fn), daemon=True).start()
+    if 'host' in enabled:
+        for source_name, setting in host_configs():
+            threading.Thread(target=source, args=(source_name, 30, lambda s=setting, n=source_name: host(s, n)), daemon=True).start()
     if 'queue' in enabled:
         for setting in CONFIG.get('queues',[]):
             threading.Thread(target=queue_events,args=(setting,),daemon=True).start()

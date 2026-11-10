@@ -119,6 +119,26 @@ class Tests(unittest.TestCase):
         finally:
             s.HISTORY_DB.close();s.HISTORY_DB=None
 
+    def test_two_host_lanes_keep_their_own_samples_and_legacy_host_still_works(self):
+        s.CONFIG={'host':{'route':'slice-core','path':'/a/host.jsonl','resource_ids':['slice/gpu-0']},
+                  'hosts':[{'name':'obelisk','route':'obelisk-services','path':'/b/host.jsonl','resource_ids':['obelisk/gpu-0']}]}
+        self.assertEqual([n for n,_ in s.host_configs()],['host','host:obelisk'])
+        def sample(pressure,swap):
+            return json.dumps({'kind':'host_sample','utc':'2026-11-10T21:00:00+00:00',
+                'memory_pressure_level':{'text':pressure+'\n'},'swap':{'text':swap},'load_average':[1,1,1],'boot_id':{'text':'b'}})
+        logs={'slice-core':sample('1','vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M'),
+              'obelisk-services':'not json\n'+sample('2','vm.swapusage: total = 2048.00M  used = 1536.25M  free = 511.75M')}
+        with patch.object(s,'ssh',side_effect=lambda route,command:logs[route]):
+            for name,setting in s.host_configs():s.host(setting,name)
+        self.assertEqual(set(s.CURRENT['hosts']),{'host','host:obelisk'})
+        self.assertEqual(s.CURRENT['hosts']['host:obelisk']['pressure'],'2')
+        self.assertEqual(s.CURRENT['hosts']['host:obelisk']['resource_ids'],['obelisk/gpu-0'])
+        self.assertIn('used = 1536.25M',s.CURRENT['hosts']['host:obelisk']['swap'])
+        self.assertEqual(s.CURRENT['host']['resource_ids'],['slice/gpu-0'])
+        with patch.object(s,'ssh',return_value='{"kind":"power_sample"}'):
+            with self.assertRaises(RuntimeError):s.host(s.CONFIG['hosts'][0],'host:obelisk')
+        self.assertEqual(s.CURRENT['hosts']['host:obelisk']['pressure'],'2')
+
     def test_history_endpoint_parameters_are_bounded(self):
         s.HISTORY_DB=s.history_store.connect(':memory:')
         try:

@@ -70,3 +70,20 @@ vm.runInContext("last.sources['queue:host-b'].ok=false;renderCurrent()",context)
 assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='Unknown'));
 assert.ok(elements.get('compute-pools').children[0].children.some(x=>x.textContent.includes('coverage lost')));
 console.log('6 network/filter/coverage browser checks passed');
+
+vm.runInContext('last='+JSON.stringify({sources:{
+  'resource:slice/gpu-0':{ok:true,sample:now},'resource:obelisk/gpu-0':{ok:true,sample:now},
+  host:{ok:true,sample:now},'host:obelisk':{ok:true,sample:now-200},history:{state:'ready'}},current:{resources:{
+    s:{id:'slice/gpu-0',utilisation:{memory_used_mb:1024,memory_total_mb:65536},leases:[]},
+    o:{id:'obelisk/gpu-0',utilisation:{memory_used_mb:2048,memory_total_mb:131072},leases:[]}},
+  hosts:{host:{source:'host',resource_ids:['slice/gpu-0'],pressure:'1',swap:'vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M'},
+    'host:obelisk':{source:'host:obelisk',resource_ids:['obelisk/gpu-0'],pressure:'2',swap:'vm.swapusage: total = 2048.00M  used = 1536.25M  free = 511.75M'}}},runs:[]})+';',context);
+elements.get('resource-filter').value='';
+vm.runInContext('renderCurrent()',context);
+const cards=elements.get('compute-pools').children.map(c=>c.children.map(x=>x.textContent).join(' | '));
+assert.ok(cards.some(c=>c.includes('slice/gpu-0')&&c.includes('Host pressure normal · swap used 0.00M · fresh')));
+assert.ok(cards.some(c=>c.includes('obelisk/gpu-0')&&c.includes('Host pressure warning · swap used 1536.25M · stale')));
+assert.ok(!cards.some(c=>c.includes('slice/gpu-0')&&c.includes('warning')));
+vm.runInContext("delete last.current.hosts;last.current.host={resource_ids:['slice/gpu-0'],pressure:'4',swap:''};renderCurrent()",context);
+assert.ok(elements.get('compute-pools').children.map(c=>c.children.map(x=>x.textContent).join(' | ')).some(c=>c.includes('slice/gpu-0')&&c.includes('Host pressure critical · swap used unknown')));
+console.log('4 per-host pressure/swap lane checks passed');
