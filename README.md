@@ -17,7 +17,11 @@ does not turn the NOW cards into reconstructed past utilisation.
 Inference counts come only from connected configured model journals. A pool
 without a journal says so; disconnected coverage is unknown, not zero work.
 Reported memory is a last telemetry sample, not a guaranteed admission budget.
-A lease is reserved capacity, not proof of active inference.
+A lease is reserved capacity, not proof of active inference. Registry resource
+detail can include queued leases in its `leases` array: only explicit `active`
+rows count as reserved, and queue summaries are deduplicated by exact lease ID.
+Unknown statuses are shown separately. Lost registry coverage retains prior rows
+labelled as historical observations; it does not report current zero capacity debt.
 
 Image jobs have their own connected store view, separate from inference counts.
 It distinguishes queued/admitting/running/publishing jobs, store debt, unresolved

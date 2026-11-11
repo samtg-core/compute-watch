@@ -614,10 +614,36 @@ def resource_row(row):
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
+    if any(not isinstance(lease['id'], str) or not lease['id']
+           for name in ('leases','queue','unsettled') for lease in safe[name]):
+        raise ValueError('lease snapshot missing identity')
+    # Resource detail includes queued rows in `leases` as well as its queue
+    # summary. Only an explicit active status is a current reservation.
+    queued = {lease['id']: lease for lease in safe['queue']}
+    unsettled = {lease['id'] for lease in safe['unsettled']}
+    active, unknown = {}, {}
+    if set(queued) & unsettled:
+        raise ValueError('conflicting queue and unsettled lease snapshot')
+    for lease in safe['leases']:
+        ident = lease['id']
+        if lease['status'] == 'queued':
+            if ident in unsettled:
+                raise ValueError('queued lease also unsettled')
+            queued[ident] = {**queued.get(ident, {}), **lease}
+        elif lease['status'] == 'active':
+            if ident in queued or ident in unsettled:
+                raise ValueError('active lease also queued or unsettled')
+            active[ident] = lease
+        elif ident not in queued and ident not in unsettled:
+            unknown[ident] = lease
+    if set(active) & set(queued) or set(unknown) & (set(active) | set(queued)):
+        raise ValueError('conflicting lease statuses')
+    safe.update(leases=list(active.values()), queue=list(queued.values()),
+                unknown_leases=list(unknown.values()))
     with LOCK:
         old = CURRENT.setdefault('resources',{}).get(row.get('id'),{})
         CURRENT['resources'][row.get('id')]=safe
-    old_ids = {x['id']: x for x in old.get('leases', [])}
+    old_ids = {x['id']: x for x in old.get('leases', []) if x.get('status') == 'active'}
     new_ids = {x['id']: x for x in safe['leases']}
     for ident, lease in new_ids.items():
         if ident not in old_ids:

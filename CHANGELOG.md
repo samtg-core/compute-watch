@@ -2,6 +2,10 @@
 
 ## 2026-11-12
 
+- Correct mixed registry lease snapshots: queued rows no longer count as active
+  reservations or produce reservation-observed events. Deduplicate queue IDs,
+  preserve unknown statuses and mark retained rows unknown when coverage is lost.
+
 - Add `kind: image-store` to configured queues: a read-only private JSON/kqueue
   subscription, explicit service/resource binding and separate image-job cards.
 - Separate image coverage from model inference counts. Show recorded job states,

@@ -27,7 +27,7 @@ assert.equal(vm.runInContext("selectedRange('week',1000000,runs).start",context)
 console.log('3 run/history range checks passed');
 vm.runInContext('last='+JSON.stringify({sources:{resource:{ok:true,sample:now},host:{ok:true,sample:now},
   queue:{mode:'event_stream',ok:true,checked:now},history:{state:'ready'}},current:{resource:{
-  last_stats:new Date().toISOString(),utilisation:{compute_pct:1},leases:[{id:'L1',service_id:'host/unity-service',memory_mb:8}],queue:[],unsettled:[]}},runs:[{id:'r1',title:'last run',start:10,end:20,status:'closed',results:'recorded result',ref:'https://example.com/run'}]})+';',context);
+  last_stats:new Date().toISOString(),utilisation:{compute_pct:1},leases:[{id:'L1',status:'active',service_id:'host/unity-service',memory_mb:8}],queue:[],unsettled:[]}},runs:[{id:'r1',title:'last run',start:10,end:20,status:'closed',results:'recorded result',ref:'https://example.com/run'}]})+';',context);
 elements.get('window').value='latest';
 vm.runInContext('historyData='+JSON.stringify({events:[{id:'lease',lane:'model',at:10,title:'Unity reserved',
   detail:'not execution',service_id:'host/unity-service',metadata:{lease_id:'L1'}}],counts:{model:1},
@@ -114,3 +114,20 @@ vm.runInContext('renderCurrent()',context);
 assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='Unknown'));
 assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='No image-store coverage for this selection'));
 console.log('8 independent image/inference/debt/coverage browser checks passed');
+
+// Resource detail includes both active and queued leases. Only explicit active
+// rows reserve memory; a missing registry read must not display current zeros.
+vm.runInContext('last='+JSON.stringify({sources:{'resource:host/gpu':{ok:true,checked:now,sample:now}},
+  current:{resources:{a:{id:'host/gpu',leases:[{id:'text',status:'active',service_id:'host/model-service'},
+    {id:'image',status:'queued',service_id:'host/image-service'}],queue:[{id:'image',service_id:'host/image-service'}],
+    unknown_leases:[{id:'unclassified'}],unsettled:[]}}},runs:[]})+';',context);
+elements.get('resource-filter').value='';vm.runInContext('renderCurrent()',context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='1 active / 1 waiting'));
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent.includes('1 unknown-status')));
+assert.equal(elements.get('providers').children.filter(x=>x.textContent.includes('image-service')).length,1);
+vm.runInContext("last.sources['resource:host/gpu'].ok=false;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('providers').children.some(x=>x.textContent.includes('Last observed; current unknown')));
+vm.runInContext("last.sources['resource:host/gpu'].ok=true;last.sources['resource:host/gpu'].checked=Date.now()/1000-61;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='Unknown'));
+console.log('6 registry mixed-status/dedup/coverage browser checks passed');
