@@ -19,6 +19,14 @@ without a journal says so; disconnected coverage is unknown, not zero work.
 Reported memory is a last telemetry sample, not a guaranteed admission budget.
 A lease is reserved capacity, not proof of active inference.
 
+Image jobs have their own connected store view, separate from inference counts.
+It distinguishes queued/admitting/running/publishing jobs, store debt, unresolved
+admission, publication reconciliation and pending delivery. Ten batch members can
+reference one lease; claim references are deduplicated. Terminal historical lease
+IDs are provenance, not retained capacity. Store debt is not proof of registry
+charge: compare the registry claims view. HTTP validation refusals may never reach
+the store, so zero stored rejections is not proof that requests succeeded.
+
 Agent observations are collapsed by default and ordered by last activity. They
 remain unjoined to compute unless a source supplies an explicit resource identity.
 Selecting a resource does not guess an agent association from its name or seat.
@@ -63,6 +71,13 @@ Config fields:
 - queues: independent journal readers. Each has name, route, absolute journal,
   service_id, resource_ids and optional python path. Each source has its own
   cursor/projection, so one host cannot overwrite another.
+- A queue entry with `kind: "image-store"` uses an absolute `store` JSON path
+  instead of `journal`, plus name, route, service_id and exactly one explicit
+  resource_id in `resource_ids`. Optional python chooses the existing remote
+  interpreter; the reader uses only the standard library. Existing entries
+  default to `kind: "model-journal"`; their cursors/identities are unchanged.
+  Image source identity derives from kind/route/path; never reuse a model source's
+  `source_id`. Add private fleet paths only to deployment JSON, not Git.
 - source_id on a queue entry is optional and preserves a pre-existing cursor
   namespace during deployment migration. For new readers, identity derives from
   route plus journal path. Do not reuse an ID for a different journal.
@@ -93,6 +108,27 @@ They run through the existing SSH helper without importing or changing a worker.
 Unsupported notification platforms fail coverage rather than polling a live
 journal. Hardware snapshots remain sampled.
 
+`image_store.py` is the self-contained image reader, sent through the same SSH
+helper. It imports no observed service and opens its regular mode0600 JSON file
+read-only. A parent-directory kqueue subscription observes atomic replacements;
+there is no state polling fallback or new workload notification/poller. The
+directory must be private. Snapshot reads refuse an in-read replacement, malformed
+or oversized input (64MiB bound), unsupported schema and inconsistent identifiers.
+Failures retain prior data with unknown coverage, never an invented empty queue.
+A changed store identity or disappearing jobs requires explicit reconciliation.
+
+Only allowlisted job/claim/output IDs, owner, states, counters and debt/delivery
+flags cross the reader boundary. Request bodies, prompts, image bytes, credentials,
+arbitrary metadata, receipt bodies and exception messages do not. The viewer
+applies the allowlist again. Use `python3 image_store.py --store /absolute/jobs.json
+--once` for a bounded metadata read; it reports an unavailable record on failure.
+
+Initial image state is a baseline observation, not replayed historical completions.
+Later history entries are labelled snapshot observations at observation time;
+intermediate states may be missed. Sampler-only timestamp updates are not new
+lifecycle events. Heartbeats establish transport coverage, not new work or GPU
+activity. Image observation archives replay idempotently into retained history.
+
 History is retained in a private WAL SQLite index, independently of bounded live
 cards. Raw metadata JSONL archives are retained too. Import offsets are bound to
 archive identity; complete-line replay is idempotent. Existing indexes are not
@@ -113,7 +149,7 @@ coverage. Prompts, tool contents, comment bodies and credentials are excluded.
 
 Core checks:
 
-    python3 -m unittest test_history test_server test_readers -q
+    python3 -m unittest test_history test_server test_readers test_image_store test_image_server -q
     node test_app.js
 
 The synthetic loopback preview is diagnostics/preview-dashboard.py. It starts no

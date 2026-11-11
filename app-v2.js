@@ -6,7 +6,8 @@ const safe=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=te
 function freshness(name,limit){const s=last.sources[name];if(!s)return'unknown';if(s.mode==='event_stream')return!s.ok?'coverage lost':Date.now()/1000-s.checked>90?'coverage unconfirmed':'connected';if(!s.ok)return'unavailable';return!s.sample?'unknown':Date.now()/1000-s.sample>limit?'stale':'fresh'}
 function resourceRows(){const c=last?.current||{};return c.resources?Object.values(c.resources):c.resource?[c.resource]:[]}
 function selectedResources(){const chosen=$('resource-filter').value;return resourceRows().filter(r=>!chosen||r.id===chosen)}
-function queueExecutions(){const q=last?.current?.queues;const rows=q?Object.values(q):last?.current?.queue?[last.current.queue]:[];return rows.filter(x=>{const source=Object.entries(last.sources).find(([k,v])=>k.startsWith('queue:')&&v.source_id===x.source_id);return source?freshness(source[0],90)==='connected':!q&&freshness('queue',90)==='connected'}).flatMap(x=>Object.values(x.executions||{}))}
+function queueExecutions(){const q=last?.current?.queues;const rows=q?Object.values(q):last?.current?.queue?[last.current.queue]:[];return rows.filter(x=>x.queue_kind!=='image').filter(x=>{const source=Object.entries(last.sources).find(([k,v])=>k.startsWith('queue:')&&v.source_id===x.source_id);return source?source[1].queue_kind!=='image'&&source[1].queue_kind!=='unknown'&&freshness(source[0],90)==='connected':!q&&freshness('queue',90)==='connected'}).flatMap(x=>Object.values(x.executions||{}))}
+function imageQueues(resource){return Object.entries(last?.sources||{}).filter(([k,v])=>k.startsWith('queue:')&&v.queue_kind==='image'&&(!resource||(v.resource_ids||[]).includes(resource))).map(([name,source])=>({name,source,state:last.current?.queues?.[source.source_id],connected:freshness(name,90)==='connected'&&last.current?.queues?.[source.source_id]?.queue_kind==='image'}))}
 
 function selectedRange(view,now,runs){const run=view==='latest'?runs[0]:runs.find(r=>'run:'+r.id===view);if(run)return{start:run.start,end:run.end,run};return{start:view==='all'?0:now-(view==='week'?7*86400:21600),end:now,run:null}}
 function options(id,values,label,empty){const e=$(id),selected=e.value;const all=['',...values];if([...e.options].map(x=>x.value).join('|')===all.join('|'))return;e.replaceChildren(...all.map(value=>{const o=document.createElement('option');o.value=value;o.textContent=value?label(value):empty;return o}));e.value=all.includes(selected)?selected:''}
@@ -20,17 +21,19 @@ renderFilters();
 $('supervision').textContent=last.supervision?.role||'Supervision focus unavailable';
 const chosen=$('resource-filter').value,resources=selectedResources(),all=resourceRows();
 const executions=queueExecutions().filter(e=>!chosen||e.resource_id===chosen);
-const journals=Object.entries(last.sources).filter(([k,v])=>k.startsWith('queue:')&&(!chosen||(v.resource_ids||[]).includes(chosen)));
+const journals=Object.entries(last.sources).filter(([k,v])=>k.startsWith('queue:')&&v.queue_kind!=='image'&&v.queue_kind!=='unknown'&&(!chosen||(v.resource_ids||[]).includes(chosen)));
 const connected=journals.filter(([k])=>freshness(k,90)==='connected').length;
 const hasJournal=journals.length>0||(!chosen&&last.sources.queue);
 const covered=resources.filter(r=>r.utilisation?.memory_used_mb!=null&&r.utilisation?.memory_total_mb!=null);
 const used=covered.reduce((n,r)=>n+r.utilisation.memory_used_mb,0),total=covered.reduce((n,r)=>n+r.utilisation.memory_total_mb,0);
 const claims=resources.reduce((n,r)=>n+(r.leases?.length||0),0),waiting=resources.reduce((n,r)=>n+(r.queue?.length||0),0),debt=resources.reduce((n,r)=>n+(r.unsettled?.length||0),0);
+const images=imageQueues(chosen),imageConnected=images.filter(x=>x.connected),imageJobs=imageConnected.flatMap(x=>Object.values(x.state.jobs||{})),imageDebt=new Set(imageConnected.flatMap(x=>x.state.debt_claim_references||[]));
 $('metrics').replaceChildren(
 metric('NOW · compute pools',String(resources.length),chosen||'Registered pools visible to this observer','fresh'),
 metric('NOW · memory telemetry',covered.filter(r=>freshness('resource:'+r.id,60)==='fresh').length+' / '+resources.length+' fresh',covered.length+' pools have memory samples · amounts below',covered.length?'fresh':'unknown'),
 metric('NOW · inference requests',connected?executions.filter(x=>x.state==='running').length+' running / '+executions.filter(x=>x.state==='queued').length+' queued':'Unknown',hasJournal?'Collected journals only · '+connected+' connected · '+executions.filter(x=>x.state==='uncertain').length+' uncertain':'No configured journal covers this selection',connected?'connected':'unknown'),
-metric('NOW · registry claims',claims+' active / '+waiting+' waiting',debt+' unsettled · a reservation is not execution','fresh'));
+metric('NOW · registry claims',claims+' active / '+waiting+' waiting',debt+' unsettled · a reservation is not execution','fresh'),
+metric('NOW · image jobs',imageConnected.length?imageJobs.filter(j=>j.state==='running').length+' running / '+imageJobs.filter(j=>['queued','admitting'].includes(j.state)).length+' waiting':'Unknown',images.length?imageConnected.length+'/'+images.length+' sources connected · '+imageJobs.filter(j=>j.state==='publishing').length+' publishing · '+imageDebt.size+' distinct store-debt refs; registry charge is separate':'No image-store coverage for this selection',imageConnected.length?'connected':'unknown'));
 const pools=$('compute-pools');pools.replaceChildren();
 for(const r of resources){
  const u=r.utilisation||{},key=last.sources['resource:'+r.id]?'resource:'+r.id:'resource',fresh=freshness(key,60);
@@ -40,6 +43,7 @@ for(const r of resources){
  card.append(safe('div',(u.compute_pct==null?'Compute telemetry unknown':u.compute_pct+'% reported compute')+' · '+fresh+' · '+age(sample),'small'));
  const rows=executions.filter(e=>e.resource_id===r.id),sources=journals.filter(([,v])=>(v.resource_ids||[]).includes(r.id));
  card.append(safe('div',sources.length?(freshness(sources[0][0],90)==='connected'?rows.filter(e=>e.state==='running').length+' running / '+rows.filter(e=>e.state==='queued').length+' queued · journal connected':'Current execution state unknown · journal '+freshness(sources[0][0],90)):'Inference journal not collected','small'));
+ for(const image of imageQueues(r.id)){const c=image.state?.counts||{};card.append(safe('div',image.connected?'Image store · '+c.running+' running / '+(c.queued+c.admitting)+' waiting / '+c.publishing+' publishing':'Image-store state unknown · '+freshness(image.name,90),'small'))}
  const hosts=Object.values(last.current.hosts||(last.current.host?{host:{source:'host',...last.current.host}}:{}));
  for(const h of hosts.filter(h=>(h.resource_ids||[]).includes(r.id))){const used=/used = ([0-9.]+[KMGT]?)/.exec(h.swap||'');card.append(safe('div','Host pressure '+(h.pressure==='1'?'normal':h.pressure==='2'?'warning':h.pressure==='4'?'critical':'unknown')+' · swap used '+(used?used[1]:'unknown')+' · '+freshness(h.source||'host',90),'small'))}
  pools.append(card);
@@ -48,6 +52,15 @@ if(!resources.length)pools.append(safe('div','No current resource snapshot for t
 const providers=$('providers');providers.replaceChildren();
 for(const r of resources)for(const [name,label] of [['leases','Reserved'],['queue','Waiting'],['unsettled','Unsettled / still charged']])for(const row of r[name]||[])providers.append(safe('div',r.id+' · '+(row.service_id||'Unattributed service')+' · '+label+' · '+(row.memory_mb??'?')+' MB · '+row.id,'provider '+(name==='unsettled'?'warn':'')));
 providers.append(safe('div','Claims describe reserved capacity. Current job state requires its own connected journal.','small'));
+const imagePanel=$('image-jobs');imagePanel.replaceChildren();
+if(images.length){imagePanel.append(safe('h2','Image-service queues'),safe('p','Stored-job observations only. HTTP validation refusals may never enter the store. Claim IDs are references; the registry above owns charge and release status.','small'))}
+for(const item of images){const card=safe('article','','pool'),state=item.state,c=state?.counts;card.append(safe('strong',item.source.service_id||item.name),safe('div',(item.source.resource_ids||[]).join(', ')+' · '+freshness(item.name,90),'small'));
+ if(!item.connected){card.append(safe('div','Current image state unknown · prior snapshot retained','warn'),safe('div','Last observation '+age(state?.observed_at),'small'));imagePanel.append(card);continue}
+ card.append(safe('div',c.total+' stored jobs · '+c.running+' running · '+c.queued+' queued · '+c.admitting+' admitting · '+c.publishing+' publishing','small'),safe('div',c.debt_jobs+' debt jobs → '+c.debt_claim_references+' distinct claim refs · '+c.unresolved_admissions+' unresolved admissions · '+c.pending_delivery+' pending deliveries · '+c.publication_reconciliation+' publication reconciliation','small'),safe('div',c.unsettled_batches+' unsettled batches · '+c.historical_claim_references+' historical-only lease refs (not retained capacity) · observed '+age(state.observed_at),'small'));
+ const pending=Object.values(state.jobs).filter(j=>!['complete','failed','cancelled','rejected'].includes(j.state)||state.debt[j.id]||j.publication_reconciliation_required||state.delivery[j.id]?.pending).sort((a,b)=>b.updated_at-a.updated_at);
+ for(const j of pending.slice(0,50))card.append(safe('div',j.id+' · '+j.owner+' · '+j.state+' · attempt '+j.attempts+(j.lease_id?' · '+j.lease_id:' · no recorded claim')+(state.unresolved_job_ids.includes(j.id)?' · ADMISSION UNCONFIRMED':'')+(state.debt[j.id]?' · STORE DEBT':'')+(j.cancel_requested?' · cancel requested':'')+(j.worker_error_type?' · '+j.worker_error_type:''),'small'));
+ if(pending.length>50)card.append(safe('div','Showing 50 of '+pending.length+' pending/reconciliation jobs','small'));
+ imagePanel.append(card)}
 $('agents').replaceChildren();
 const agents=Object.values(last.current).filter(x=>x?.seat);
 if(chosen){$('agents').append(safe('div','Agent observations are not joined to this compute resource; choose All compute resources to inspect them.','small'))}

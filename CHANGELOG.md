@@ -1,5 +1,22 @@
 # Compute watch changes
 
+## 2026-11-12
+
+- Add `kind: image-store` to configured queues: a read-only private JSON/kqueue
+  subscription, explicit service/resource binding and separate image-job cards.
+- Separate image coverage from model inference counts. Show recorded job states,
+  logical store debt, unresolved admission, delivery/publication reconciliation,
+  and distinct claim references including shared batches. Historical terminal
+  pointers do not become retained capacity; HTTP refusals are outside store scope.
+- Retain observations rather than inventing unseen lifecycle transitions. Missing,
+  replaced, malformed or disconnected sources stay unknown with prior data kept.
+- Keep raw requests, credentials, image bytes and exception messages out of the
+  reader, viewer, archive and export. No workload dispatch, release or restart.
+
+Validation: metadata/privacy/batch/unknown-source and real atomic-replacement
+reader controls; server coverage, resource/history replay and source isolation;
+shipped-browser image/model separation and one-claim/many-jobs accounting.
+
 ## 2026-11-10
 
 - One host lane per machine: an optional `hosts` list beside the single `host`

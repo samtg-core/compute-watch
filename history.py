@@ -6,7 +6,8 @@ import sqlite3
 import time
 
 IDENTIFIERS = ('service_id', 'resource_id', 'lease_id', 'job_id', 'execution_id',
-               'grant_id', 'requester_id', 'work_session_id', 'state', 'event_type')
+               'grant_id', 'requester_id', 'work_session_id', 'state', 'event_type',
+               'output_file_id', 'batch_id')
 
 
 def dimensions(value):
@@ -53,6 +54,12 @@ def put(db, row):
 def archived(row):
     """Normalize old/new archives without claiming missing historical joins."""
     kind = row.get('kind')
+    if kind == 'image_store_event':
+        if row.get('event_type') not in ('image_job_observed', 'image_store_snapshot'):
+            raise ValueError('unknown image observation kind')
+        return dict(id=row['id'], lane='model', at=row['at'], title=row['title'],
+                    detail=row['detail'], actor=row.get('actor'), kind=row['event_type'],
+                    metadata=dimensions(row['metadata']))
     if kind == 'queue_event':
         e = row['event']; source = row.get('source', 'unknown')[:12]
         meta = dimensions({**e, 'resource_id': e.get('resource_id') or e.get('resource'), 'service_id': row.get('service_id'), 'requester_id': e.get('owner')})

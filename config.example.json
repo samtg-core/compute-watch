@@ -15,6 +15,14 @@
         "host-a/gpu-0"
       ],
       "journal": "/Users/service/var/queue/queue.sqlite"
+    },
+    {
+      "kind": "image-store",
+      "name": "host-a-images",
+      "route": "compute-host",
+      "service_id": "host-a/image-service",
+      "resource_ids": ["host-a/gpu-0"],
+      "store": "/Users/service/var/images/jobs.json"
     }
   ],
   "rails": []
