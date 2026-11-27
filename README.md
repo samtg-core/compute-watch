@@ -172,3 +172,5 @@ they change. Update CHANGELOG.md and configuration docs with behaviour changes.
 Private state/, databases, logs and credentials stay ignored. Git publication
 uses repository-scoped ephemeral tokens from the Samcloud GitHub broker; no
 credential is stored in the remote URL or checkout.
+
+The timeline requests `archive_count=0` to skip counting the entire archive. Matching lane totals and filter choices remain exact. The default API response includes the archive count.

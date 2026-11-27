@@ -127,8 +127,21 @@ def import_archives(db, paths, on_batch=None):
             db.commit()
 
 
+def indexed_values(db, column):
+    # Column is one of the two fixed, indexed expressions at the call site.
+    return [row[0] for row in db.execute(f"""
+        WITH RECURSIVE facet(value) AS (
+            SELECT min({column}) FROM history
+            UNION ALL
+            SELECT (SELECT min({column}) FROM history WHERE {column} > facet.value)
+            FROM facet WHERE value IS NOT NULL
+        )
+        SELECT value FROM facet WHERE value IS NOT NULL ORDER BY value
+    """)]
+
+
 def query(db, *, start=0, end=None, limit=300, before=None, service=None,
-          actor=None, thread=None, resource=None, capacity=False, heartbeats=False):
+          actor=None, thread=None, resource=None, capacity=False, heartbeats=False, archive_count=True):
     end = time.time() if end is None else end
     if not all(type(x) in (int, float) and math.isfinite(x) for x in (start, end)) or start > end:
         raise ValueError('Invalid time range')
@@ -152,8 +165,10 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
         clauses.append('(thread_id=? OR thread_id IS NULL)'); values.append(int(thread))
     base = ' AND '.join(clauses)
     counts = dict(db.execute('SELECT lane,count(*) FROM history WHERE '+base+' GROUP BY lane', values))
-    services = [r[0] for r in db.execute('SELECT DISTINCT service_id FROM history WHERE service_id IS NOT NULL ORDER BY service_id')]
-    resources = [r[0] for r in db.execute("SELECT DISTINCT json_extract(metadata,'$.resource_id') FROM history WHERE json_extract(metadata,'$.resource_id') IS NOT NULL ORDER BY 1")]
+    # Seek to the next distinct value in each facet index. A sequential DISTINCT
+    # would revisit millions of entries to recover a handful of names.
+    services = indexed_values(db, 'service_id')
+    resources = indexed_values(db, "json_extract(metadata,'$.resource_id')")
     if before:
         clauses.append('(at<? OR (at=? AND id<?))'); values.extend([before[0], before[0], before[1]])
     rows = db.execute('SELECT * FROM history WHERE '+' AND '.join(clauses)+
@@ -162,10 +177,11 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
     output = []
     for row in rows:
         item = dict(row); item['metadata'] = json.loads(item['metadata']); output.append(item)
-    bounds = db.execute('SELECT min(at),max(at),count(*) FROM history').fetchone()
+    bounds = db.execute('SELECT (SELECT min(at) FROM history), (SELECT max(at) FROM history)').fetchone()
+    indexed_events = db.execute('SELECT count(*) FROM history').fetchone()[0] if archive_count else None
     return {'events': output, 'more': more,
             'next': [rows[-1]['at'], rows[-1]['id']] if rows and more else None,
             'counts': counts, 'services': services, 'resources': resources,
-            'coverage': {'first': bounds[0], 'last': bounds[1], 'indexed_events': bounds[2],
+            'coverage': {'first': bounds[0], 'last': bounds[1], 'indexed_events': indexed_events,
                          'note': 'All retained metadata, not all time or complete fleet coverage'},
             'range': {'start': start, 'end': end}}

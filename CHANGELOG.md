@@ -1,5 +1,9 @@
 # Compute watch changes
 
+## 2026-11-27
+
+- Show a loading message while fetching retained cards. Seek directly through the facet indexes and skip the global archive count for timeline requests.
+
 ## 2026-11-12
 
 - Correct mixed registry lease snapshots: queued rows no longer count as active
