@@ -2,6 +2,8 @@
 
 ## 2026-11-27
 
+- Page through week and all-retained tracks without waiting for a full-range count.
+
 - Show a loading message while fetching retained cards. Seek directly through the facet indexes and skip the global archive count for timeline requests.
 
 ## 2026-11-12

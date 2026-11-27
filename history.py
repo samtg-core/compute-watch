@@ -141,7 +141,7 @@ def indexed_values(db, column):
 
 
 def query(db, *, start=0, end=None, limit=300, before=None, service=None,
-          actor=None, thread=None, resource=None, capacity=False, heartbeats=False, archive_count=True):
+          actor=None, thread=None, resource=None, capacity=False, heartbeats=False, archive_count=True, match_counts=True):
     end = time.time() if end is None else end
     if not all(type(x) in (int, float) and math.isfinite(x) for x in (start, end)) or start > end:
         raise ValueError('Invalid time range')
@@ -164,7 +164,9 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
     if thread is not None:
         clauses.append('(thread_id=? OR thread_id IS NULL)'); values.append(int(thread))
     base = ' AND '.join(clauses)
-    counts = dict(db.execute('SELECT lane,count(*) FROM history WHERE '+base+' GROUP BY lane', values))
+    counts = None
+    if match_counts:
+        counts = dict(db.execute('SELECT lane,count(*) FROM history WHERE '+base+' GROUP BY lane', values))
     # Seek to the next distinct value in each facet index. A sequential DISTINCT
     # would revisit millions of entries to recover a handful of names.
     services = indexed_values(db, 'service_id')

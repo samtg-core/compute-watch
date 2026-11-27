@@ -794,7 +794,7 @@ def history_result(query):
             end=float(value('end',time.time())),limit=int(value('limit',300)),before=before,
             service=value('service'),actor=value('actor'),thread=value('thread'),resource=value('resource'),
             capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1',
-            archive_count=value('archive_count')!='0')
+            archive_count=value('archive_count')!='0', match_counts=value('match_counts')!='0')
 
 
 def backfill_history():

@@ -36,7 +36,13 @@ assert.equal(elements.get('timeline').children.length,1);
 assert.ok(elements.get('providers').children.some(e=>e.textContent.includes('unity-service')));
 assert.ok(elements.get('run-summary').children.some(e=>e.textContent==='recorded result'));
 assert.ok(elements.get('history-status').textContent.includes('1 of 1'));
-console.log('4 integrated DOM checks passed');
+elements.get('window').value='all';
+assert.equal(vm.runInContext("historyParams().get('match_counts')",context),'0');
+vm.runInContext('historyData.counts=null;renderHistory()',context);
+assert.ok(elements.get('history-status').textContent.includes('1 matching event loaded'));
+assert.equal(elements.get('timeline').children.length,1);
+elements.get('window').value='latest';
+console.log('integrated DOM checks passed');
 
 vm.runInContext("historyData.resources=['obelisk/gpu-0','slice/gpu-0'];renderFilters();",context);
 elements.get('resource-filter').value='obelisk/gpu-0';

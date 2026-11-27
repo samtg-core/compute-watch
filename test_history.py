@@ -34,6 +34,17 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(ids,['c','b','a'])
         self.assertFalse(second['more'])
 
+    def test_page_without_counts_preserves_cursor_and_skips_full_count(self):
+        for name in ('a','b','c'):
+            self.put(name)
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        first = h.query(self.db, end=2, limit=2, archive_count=False, match_counts=False)
+        second = h.query(self.db, end=2, limit=2, before=first['next'], archive_count=False, match_counts=False)
+        self.assertIsNone(first['counts'])
+        self.assertEqual([r['id'] for r in first['events']+second['events']], ['c','b','a'])
+        self.assertFalse(any('count(' in sql.lower() for sql in statements))
+
     def test_private_payload_fields_not_persisted(self):
         self.put('safe',service_id='host/image-service',job_id='job1',prompt='SECRET',token='SECRET',body='SECRET')
         result=h.query(self.db,end=2)
