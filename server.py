@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import history as history_store
 import image_store
+import eval_watch
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
 CONFIG_PATH = Path(os.environ.get('OBSERVATORY_CONFIG', str(Path.home()/'.config/samcloud/compute-watch.json'))).expanduser()
@@ -874,6 +875,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400,{'error':'Invalid history query'})
         if self.path == '/health':
             return self.send(200, {'viewer': 'up', 'note': 'Not a statement about observed systems'})
+        if self.path == '/api/evals':
+            if not self.allowed():
+                return self.send(401, {'error': 'unlock required'})
+            try:
+                return self.send(200, eval_watch.snapshot(STATE, time.time()))
+            except (OSError, KeyError, TypeError, ValueError):
+                return self.send(503, {'error': 'Eval sources unavailable'})
         if self.path == '/api/state':
             return self.send(200, snapshot()) if self.allowed() else self.send(401, {'error': 'unlock required'})
         if self.path == '/api/stream':
@@ -899,6 +907,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app-v2.js', 'text/javascript'),
                  '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+        files.update({'/evals': ('evals.html', 'text/html; charset=utf-8'),
+                      '/evals.js': ('evals.js', 'text/javascript')})
         if self.path not in files:
             return self.send(404, {})
         name, kind = files[self.path]

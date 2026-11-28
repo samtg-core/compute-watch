@@ -1,0 +1,99 @@
+"""Project published eval scores and observed runtime metadata into a private view."""
+import datetime
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+
+def last_sample(path):
+    with Path(path).open('rb') as stream:
+        size = stream.seek(0, 2)
+        stream.seek(max(0, size - 262144))
+        lines = stream.read().split(b'\n')
+    # Writers append one newline-terminated sample. Discard an incomplete tail.
+    return json.loads(lines[-2])
+
+
+def published(directory):
+    directory = Path(directory)
+    pointer = json.loads((directory / 'published-ledger.json').read_bytes())
+    name = pointer['path']
+    if Path(name).name != name:
+        raise ValueError('invalid ledger pointer')
+    ledger = directory / name
+    data = ledger.read_bytes()
+    receipt = json.loads(ledger.with_suffix('.upload.json').read_bytes())
+    if receipt['id'] != pointer['file'] or hashlib.sha256(data).hexdigest() != receipt['sha256']:
+        raise ValueError('ledger receipt mismatch')
+    return json.loads(data), receipt['id']
+
+
+def controllers():
+    output = subprocess.check_output(['ps', '-axo', 'command='], text=True, timeout=2)
+    return [line.strip() for line in output.splitlines()
+            if re.match(r'^\s*\S*/(?:Python|python[\d.]*)\s', line)]
+
+
+def project(config, now, processes):
+    cases = Path(config['cases']).read_text().split()
+    ids = {config['attempt'].format(case=case.lower()): case for case in cases}
+    row = dict(label=config['label'], host=config['host'], scores=None, total=len(cases),
+               parked=bool(config.get('hold') and Path(config['hold']).is_file()),
+               controller=None, executions=None, observed=None)
+    if processes is not None:
+        row['controller'] = any(re.search(config['controller'], line) for line in processes)
+    try:
+        scores = {}
+        ledger, file_id = published(config['ledger'])
+        models = set()
+        for entry in ledger['scored_attempts']:
+            case = ids.get(entry['attempt'])
+            if case:
+                if case in scores or type(entry['passed']) is not bool:
+                    raise ValueError('ambiguous score')
+                scores[case] = entry['passed']
+                models.add(entry['model']['name'])
+        row.update(scores=scores, models=sorted(models), ledger=file_id,
+                   scored_at=ledger['observed_at'])
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    try:
+        sample = last_sample(config['sample'])
+        stamp = datetime.datetime.fromisoformat(sample['ended']).timestamp()
+        row['observed'] = stamp
+        if not 0 <= now - stamp <= config.get('fresh_seconds', 120):
+            return row
+        host = sample['hosts'][config['host']] if 'hosts' in sample else sample
+        if host.get('observation_error') or not isinstance(host.get('executions'), list):
+            return row
+        live = []
+        for execution in host['executions']:
+            case = ids.get(execution['owner'].removeprefix('hermes-'))
+            if case:
+                state = execution['state']
+                live.append(dict(case=case, state=state if state in ('running','queued','uncertain') else 'unknown'))
+        row['executions'] = live
+    except (IndexError, KeyError, TypeError, OSError, ValueError):
+        pass
+    return row
+
+
+def snapshot(state, now):
+    path = state / 'eval-lanes.json'
+    if not path.exists():
+        return dict(lanes=[], at=now)
+    configs = json.loads(path.read_text())
+    try:
+        processes = controllers()
+    except (OSError, subprocess.SubprocessError):
+        processes = None
+    rows = []
+    for config in configs:
+        if 'cases' in config:
+            rows.append(project(config, now, processes))
+        else:
+            rows.append(dict(label=config['label'], host=config['host'], planned=True,
+                             parked=Path(config['hold']).is_file()))
+    return dict(lanes=rows, at=now)

@@ -1,5 +1,9 @@
 # Compute watch changes
 
+## 2026-11-28
+
+- Add a private eval runs page with published scores, observed executions, local runner presence and park markers.
+
 ## 2026-11-27
 
 - Page through week and all-retained tracks without waiting for a full-range count.

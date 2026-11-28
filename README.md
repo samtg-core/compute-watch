@@ -174,3 +174,22 @@ uses repository-scoped ephemeral tokens from the Samcloud GitHub broker; no
 credential is stored in the remote URL or checkout.
 
 The timeline requests `archive_count=0` to skip counting the entire archive. The week and all-retained views also request `match_counts=0` and show the number loaded. The next-page cursor and filter choices still cover the selection. By default the API returns both exact lane totals and the archive count.
+
+### Eval runs
+
+Open `/evals` with the existing viewer key. The page polls the read-only
+`/api/evals` every 15 seconds. A deployment maps its benchmark arms in
+`$OBSERVATORY_STATE/eval-lanes.json`. Each row supplies a display label, host,
+`cases` (the eval repo's one-case-per-line suite), `attempt` (an exact ID
+template with a lowercase `{case}`), `ledger` (published checkpoint directory),
+`sample` (provider execution sampler NDJSON) and `controller` (a local Python
+runner command regex). An optional `hold` file records a series park.
+A planned row has just host, label and hold. Add a mapping when introducing a
+new series. Case progress and execution state update without editing the map.
+
+Scores and model identities come from the ledger referenced by
+`published-ledger.json`, checked against its upload receipt's file ID and
+SHA-256. Local process presence, series hold and exact-owner provider executions
+are independent observations. A fresh empty sample means no model call was
+seen. Failed reads and samples older than `fresh_seconds` (default 120)
+produce unknown coverage. No command lines, prompts or traces reach the page.
