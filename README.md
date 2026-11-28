@@ -184,6 +184,7 @@ Open `/evals` with the existing viewer key. The page polls the read-only
 template with a lowercase `{case}`), `ledger` (published checkpoint directory),
 `sample` (provider execution sampler NDJSON) and `controller` (a local Python
 runner command regex). An optional `hold` file records a series park.
+An optional `qualification_attempt` identifies the exact unscored E0 seat's attempt ID. Its live execution appears alongside scored cases without entering the denominator.
 A planned row has just host, label and hold. Add a mapping when introducing a
 new series. Case progress and execution state update without editing the map.
 

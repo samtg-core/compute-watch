@@ -70,7 +70,10 @@ def project(config, now, processes):
             return row
         live = []
         for execution in host['executions']:
-            case = ids.get(execution['owner'].removeprefix('hermes-'))
+            attempt = execution['owner'].removeprefix('hermes-')
+            case = ids.get(attempt)
+            if attempt == config.get('qualification_attempt'):
+                case = 'E0 readiness'
             if case:
                 state = execution['state']
                 live.append(dict(case=case, state=state if state in ('running','queued','uncertain') else 'unknown'))

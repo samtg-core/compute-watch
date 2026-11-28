@@ -34,6 +34,17 @@ class EvalProjection(unittest.TestCase):
         self.assertTrue(row['parked'] and row['controller'])
         self.assertEqual(row['scores'], {'A':False})
 
+    def test_readiness_is_visible_without_counting_as_a_scored_case(self):
+        self.config['qualification_attempt'] = 'trial-e0'
+        sample = json.loads(self.config['sample'].read_text().splitlines()[0])
+        sample['hosts']['test']['executions'] = [
+            dict(owner='hermes-trial-e0', state='running'),
+            dict(owner='hermes-other-e0', state='running')]
+        self.config['sample'].write_text(json.dumps(sample)+'\n')
+        row = project(self.config, 1010, [])
+        self.assertEqual(row['executions'], [dict(case='E0 readiness',state='running')])
+        self.assertEqual((row['total'], row['scores']), (2, {'A':False}))
+
     def test_stale_sample_and_corrupt_ledger(self):
         (self.root/'manifest.json').write_text('{}')
         row = project(self.config, 1201, None)
