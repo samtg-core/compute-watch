@@ -95,7 +95,7 @@ def short_benchmark(config):
             for arm, result in trial['result']['arms'].items():
                 usage = result['usage']
                 measurements.append(dict(
-                    arm=arm, input_tokens=usage['prompt_tokens'],
+                    arm=arm, repetition=trial.get('repetition', 1), input_tokens=usage['prompt_tokens'],
                     restored_tokens=usage['prompt_tokens_details']['cached_tokens'],
                     prefill_seconds=usage['prompt_eval_duration'],
                     wall_seconds=result['elapsed'], exact=result['exact'],
