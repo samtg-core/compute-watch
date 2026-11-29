@@ -207,7 +207,7 @@ viewer host. Publish the pointer only after verifying the uploaded report.
 The private `GET /api/evals` uses the same viewer session as the page and
 returns `at` (Unix seconds) and `lanes`. Short benchmark rows expose
 `measurements` (null if the report is unverified), with input and restored
-token counts, prefill and wall times in seconds, exactness, correct row
+token counts, cache budget, prefill and wall times in seconds, exactness, correct row
 count and final lease state. Full suites continue to expose case verdicts
 and separately timestamped provider observations. Pages poll every 15 seconds.
 

@@ -29,7 +29,7 @@ function card(run) {
       return article;
     }
     for (const m of run.measurements) {
-      article.append(node('p', `${m.input_tokens.toLocaleString()} tokens · ${m.arm} · repeat ${m.repetition} · ` +
+      article.append(node('p', `${m.input_tokens.toLocaleString()} tokens · ${m.cache_budget || 'Unknown cache budget'} · ${m.arm} · repeat ${m.repetition} · ` +
         `${m.restored_tokens.toLocaleString()} restored · ${m.prefill_seconds.toFixed(2)} s prefill · ` +
         `${m.wall_seconds.toFixed(2)} s total · ${m.correct_rows} correct rows`));
     }
