@@ -45,6 +45,11 @@ class EvalProjection(unittest.TestCase):
         self.assertEqual(row['executions'], [dict(case='E0 readiness',state='running')])
         self.assertEqual((row['total'], row['scores']), (2, {'A':False}))
 
+    def test_sample_appended_after_snapshot_started(self):
+        row = project(self.config, 999, [])
+        self.assertEqual(row['executions'], [dict(case='B', state='queued')])
+        self.assertIsNone(project(self.config, 994, [])['executions'])
+
     def test_stale_sample_and_corrupt_ledger(self):
         (self.root/'manifest.json').write_text('{}')
         row = project(self.config, 1201, None)

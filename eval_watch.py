@@ -63,7 +63,8 @@ def project(config, now, processes):
         sample = last_sample(config['sample'])
         stamp = datetime.datetime.fromisoformat(sample.get('ended') or sample['observed_at']).timestamp()
         row['observed'] = stamp
-        if not 0 <= now - stamp <= config.get('fresh_seconds', 120):
+        # The sampler can append between snapshot creation and this read.
+        if not -5 <= now - stamp <= config.get('fresh_seconds', 120):
             return row
         host = sample['hosts'][config['host']] if 'hosts' in sample else sample
         if host.get('observation_error') or not isinstance(host.get('executions'), list):
