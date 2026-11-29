@@ -165,7 +165,7 @@ After updating, restart only the viewer via its deployment service manager. Its
 own read-only subscriptions close and reconnect from saved cursors; observed
 agents, services and claims are unaffected. Verify /health, authenticated
 /api/state and /api/history, per-resource source coverage and browser selection.
-Reload the browser for updated scripts.
+Reload the browser for updated scripts. Live state refreshes the current cards independently of retained history. The live history view coalesces refreshes and keeps manually loaded pages in place.
 
 Keep code/readers/tests/config example/docs committed and pushed together when
 they change. Update CHANGELOG.md and configuration docs with behaviour changes.

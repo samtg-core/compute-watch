@@ -1,5 +1,10 @@
 # Compute watch changes
 
+## 2026-11-29
+
+- Keep live state updates from rebuilding retained tracks. Coalesce live history refreshes and preserve paged history.
+- Accept provider samples timestamped with `observed_at` in the eval view.
+
 ## 2026-11-28
 
 - Add a private eval runs page with published scores, observed executions, local runner presence and park markers.

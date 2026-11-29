@@ -137,3 +137,9 @@ assert.ok(elements.get('providers').children.some(x=>x.textContent.includes('Las
 vm.runInContext("last.sources['resource:host/gpu'].ok=true;last.sources['resource:host/gpu'].checked=Date.now()/1000-61;renderCurrent()",context);
 assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='Unknown'));
 console.log('6 registry mixed-status/dedup/coverage browser checks passed');
+
+const timeline=elements.get('timeline');
+const currentChildren=timeline.children;
+vm.runInContext('acceptState({...last,history_revision:999})',context);
+assert.equal(timeline.children,currentChildren,'live SSE leaves rendered history alone');
+assert.equal(timeline.children.length,1);

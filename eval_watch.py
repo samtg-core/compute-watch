@@ -61,7 +61,7 @@ def project(config, now, processes):
         pass
     try:
         sample = last_sample(config['sample'])
-        stamp = datetime.datetime.fromisoformat(sample['ended']).timestamp()
+        stamp = datetime.datetime.fromisoformat(sample.get('ended') or sample['observed_at']).timestamp()
         row['observed'] = stamp
         if not 0 <= now - stamp <= config.get('fresh_seconds', 120):
             return row
