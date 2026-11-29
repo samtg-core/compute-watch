@@ -7,13 +7,13 @@ from tempfile import NamedTemporaryFile
 
 
 def register(state, lane):
-    short = lane.get('run_type') == 'short-benchmark'
-    required = ('label', 'host', 'ledger', 'benchmark_id') if short else (
+    reported = lane.get('run_type') in ('short-benchmark', 'qualification')
+    required = ('label', 'host', 'ledger', 'benchmark_id') if reported else (
         'label', 'host', 'attempt', 'cases', 'ledger', 'sample', 'controller')
     if any(not isinstance(lane.get(key), str) or not lane[key] for key in required):
         raise ValueError('Missing eval lane identity or sources')
-    identity = 'benchmark_id' if short else 'attempt'
-    if not short:
+    identity = 'benchmark_id' if reported else 'attempt'
+    if not reported:
         if lane['attempt'].count('{case}') != 1:
             raise ValueError('Attempt template must contain one {case}')
         if not Path(lane['cases']).read_text().split():

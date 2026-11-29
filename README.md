@@ -210,3 +210,8 @@ returns `at` (Unix seconds) and `lanes`. Short benchmark rows expose
 token counts, prefill and wall times in seconds, exactness, correct row
 count and final lease state. Full suites continue to expose case verdicts
 and separately timestamped provider observations. Pages poll every 15 seconds.
+
+Host compatibility qualifiers use the same report manifest fields with
+`run_type: qualification` and a `hermes-qualification-evidence/1` report.
+They expose a classification, host and required OS versions, provider and
+final lease state. A qualification does not contribute a case verdict.

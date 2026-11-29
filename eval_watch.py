@@ -109,6 +109,24 @@ def short_benchmark(config):
     return row
 
 
+def qualification(config):
+    row = dict(label=config['label'], host=config['host'],
+               run_type='qualification', result=None)
+    try:
+        report, file_id = published(config['ledger'])
+        if report['schema'] != 'hermes-qualification-evidence/1' or report['host'] != config['host']:
+            raise ValueError('Mismatched qualification')
+        row.update(result=dict(classification=report['classification'],
+                               provider=report['provider'],
+                               host_macos=report['host_macos'],
+                               minimum_macos=report['executable_minimum_macos'],
+                               lease_state=report['lease']['status']),
+                   ledger=file_id)
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return row
+
+
 def snapshot(state, now):
     path = state / 'eval-lanes.json'
     if not path.exists():
@@ -122,6 +140,8 @@ def snapshot(state, now):
     for config in configs:
         if config.get('run_type') == 'short-benchmark':
             rows.append(short_benchmark(config))
+        elif config.get('run_type') == 'qualification':
+            rows.append(qualification(config))
         elif 'cases' in config:
             rows.append(project(config, now, processes))
         else:

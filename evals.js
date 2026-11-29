@@ -10,6 +10,18 @@ function node(tag, value, cls) {
 function card(run) {
   const article = node('article', '', 'pool');
   article.append(node('span', run.host, 'eyebrow'), node('h2', run.label));
+  if (run.run_type === 'qualification') {
+    article.append(node('span', 'Qualification', 'badge'));
+    const result = run.result;
+    if (!result) {
+      article.append(node('p', 'Verified qualification unavailable'));
+      return article;
+    }
+    article.append(node('p', result.classification));
+    article.append(node('p', `${result.provider} · macOS ${result.host_macos} · requires ${result.minimum_macos}+`));
+    article.append(node('small', `Lease ${result.lease_state} · Ledger #${run.ledger}`));
+    return article;
+  }
   if (run.run_type === 'short-benchmark') {
     article.append(node('span', 'Short benchmark', 'badge'));
     if (!run.measurements) {
