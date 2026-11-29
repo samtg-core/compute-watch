@@ -186,7 +186,11 @@ template with a lowercase `{case}`), `ledger` (published checkpoint directory),
 runner command regex). An optional `hold` file records a series park.
 An optional `qualification_attempt` identifies the exact unscored E0 seat's attempt ID. Its live execution appears alongside scored cases without entering the denominator.
 A planned row has just host, label and hold. Add a mapping when introducing a
-new series. Case progress and execution state update without editing the map.
+new series. When the deploy has confirmed the suite, attempt namespace and
+source paths, run `python3 register_eval_lane.py STATE SERIES_MANIFEST` on
+the viewer host. Generate the manifest from the same inputs as the runner.
+Registration is atomic and repeatable and rejects source changes for an existing
+attempt namespace. Case progress and execution state update without editing the map.
 
 Scores and model identities come from the ledger referenced by
 `published-ledger.json`, checked against its upload receipt's file ID and
