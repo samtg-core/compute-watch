@@ -43,7 +43,13 @@ function card(run) {
   const statuses = [];
   if (run.parked) statuses.push('Parked for new cases');
   if (run.executions === null) statuses.push('Provider observation unavailable');
-  else for (const execution of run.executions) statuses.push(execution.case + ' · ' + execution.state);
+  else for (const execution of run.executions) {
+    const parts = [execution.case, execution.state];
+    if (Number.isInteger(execution.completed_calls)) parts.push(execution.completed_calls + ' calls complete');
+    if (Number.isInteger(execution.elapsed_seconds)) parts.push(Math.floor(execution.elapsed_seconds / 60) + ' min on this call');
+    if (Number.isInteger(execution.events)) parts.push(execution.events + ' stream events');
+    statuses.push(parts.join(' · '));
+  }
   const scores = run.scores && Object.entries(run.scores);
   if (!statuses.length) {
     if (scores && scores.length === run.total) statuses.push('Suite scored');
@@ -65,12 +71,52 @@ function card(run) {
   if (run.observed) article.append(node('small', 'Provider sampled ' + new Date(run.observed * 1000).toLocaleString()));
   return article;
 }
+const controls = document.querySelector('#eval-controls');
+const filter = document.querySelector('#eval-filter');
+const order = document.querySelector('#eval-order');
+let observedRuns = [];
 let renderedLanes = null;
+function activityTime(run) {
+  const published = Date.parse(run.scored_at || '');
+  const active = (run.executions || []).map(call => call.started_at || run.observed || 0);
+  return Math.max(0, ...active, Number.isFinite(published) ? published / 1000 : 0);
+}
+function renderRuns() {
+  const query = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matching = observedRuns.filter(run => {
+    const live = (run.executions || []).flatMap(call => [call.case, call.state]);
+    const words = [run.host, run.label, ...(run.models || []), ...live,
+      ...Object.keys(run.scores || {}), run.parked ? 'parked' : '',
+      run.planned ? 'planned' : '', run.run_type || ''].join(' ').toLowerCase();
+    return query.every(term => words.includes(term));
+  });
+  matching.sort((a, b) => order.value === 'host'
+    ? a.host.localeCompare(b.host) || a.label.localeCompare(b.label)
+    : (order.value === 'oldest' ? activityTime(a) - activityTime(b) : activityTime(b) - activityTime(a))
+      || a.label.localeCompare(b.label));
+  const revision = JSON.stringify(matching);
+  if (revision === renderedLanes) return;
+  const open = new Set(Array.from(lanes.querySelectorAll('article'), element =>
+    element.querySelector('details[open]') ? element.dataset.runKey : null));
+  const cards = matching.map(run => {
+    const element = card(run);
+    element.dataset.runKey = JSON.stringify([run.host, run.label]);
+    const details = element.querySelector('details');
+    if (details && open.has(element.dataset.runKey)) details.open = true;
+    return element;
+  });
+  lanes.replaceChildren(...(cards.length ? cards : [node('p', 'No matching eval runs', 'empty')]));
+  renderedLanes = revision;
+}
+filter.addEventListener('input', renderRuns);
+order.addEventListener('change', renderRuns);
 async function refresh() {
   try {
     const res = await fetch('/api/evals', {cache: 'no-store'});
     if (res.status === 401) {
       login.hidden = false;
+      controls.hidden = true;
+      observedRuns = [];
       lanes.replaceChildren();
       renderedLanes = null;
       sync.textContent = 'Viewer locked';
@@ -79,11 +125,9 @@ async function refresh() {
     if (!res.ok) throw Error();
     const data = await res.json();
     login.hidden = true;
-    const revision = JSON.stringify(data.lanes);
-    if (revision !== renderedLanes) {
-      lanes.replaceChildren(...data.lanes.map(card));
-      renderedLanes = revision;
-    }
+    controls.hidden = !data.lanes.length;
+    observedRuns = data.lanes;
+    renderRuns();
     sync.textContent = data.lanes.length ? 'Updated ' + new Date(data.at * 1000).toLocaleTimeString() : 'No eval runs configured';
   } catch {
     sync.textContent = 'Refresh failed · displayed observations may be stale';

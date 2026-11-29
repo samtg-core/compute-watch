@@ -55,3 +55,18 @@ class EvalProjection(unittest.TestCase):
         row = project(self.config, 1201, None)
         for key in ('scores','executions','controller'):
             self.assertIsNone(row[key])
+
+    def test_progress_is_fresh_and_matches_exact_execution_state(self):
+        sample = json.loads(self.config['sample'].read_text().splitlines()[0])
+        sample['hosts']['test']['executions'][0]['id'] = 'original'
+        self.config['sample'].write_text(json.dumps(sample)+'\n')
+        progress = self.root/'sample.progress.json'
+        call = dict(state='queued', completed_calls=23, events=0, elapsed_seconds=45, started_at=965)
+        progress.write_text(json.dumps(dict(at=1000, calls={'original':call})))
+        detail, = project(self.config, 1010, [])['executions']
+        self.assertEqual(detail['completed_calls'], 23)
+        self.assertEqual(detail['started_at'], 965)
+        self.assertNotIn('completed_calls', project(self.config, 1095, [])['executions'][0])
+        call['state']='running'
+        progress.write_text(json.dumps(dict(at=1000, calls={'original':call})))
+        self.assertNotIn('completed_calls', project(self.config, 1010, [])['executions'][0])

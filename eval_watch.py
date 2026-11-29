@@ -36,6 +36,16 @@ def controllers():
             if re.match(r'^\s*\S*/(?:Python|python[\d.]*)\s', line)]
 
 
+def call_progress(sample_path, now):
+    try:
+        row = json.loads(Path(str(sample_path) + '.progress.json').read_bytes())
+        if -5 <= now - row['at'] <= 90 and isinstance(row['calls'], dict):
+            return row['calls']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
 def project(config, now, processes):
     cases = Path(config['cases']).read_text().split()
     ids = {config['attempt'].format(case=case.lower()): case for case in cases}
@@ -70,6 +80,7 @@ def project(config, now, processes):
         if host.get('observation_error') or not isinstance(host.get('executions'), list):
             return row
         live = []
+        progress = call_progress(config['sample'], now)
         for execution in host['executions']:
             attempt = execution['owner'].removeprefix('hermes-')
             case = ids.get(attempt)
@@ -77,7 +88,13 @@ def project(config, now, processes):
                 case = 'E0 readiness'
             if case:
                 state = execution['state']
-                live.append(dict(case=case, state=state if state in ('running','queued','uncertain') else 'unknown'))
+                detail = dict(case=case, state=state if state in ('running','queued','uncertain') else 'unknown')
+                current = progress.get(execution.get('id'))
+                if isinstance(current, dict) and current.get('state') == state:
+                    for key in ('completed_calls', 'events', 'elapsed_seconds', 'started_at'):
+                        if type(current.get(key)) is int and current[key] >= 0:
+                            detail[key] = current[key]
+                live.append(detail)
         row['executions'] = live
     except (IndexError, KeyError, TypeError, OSError, ValueError):
         pass
