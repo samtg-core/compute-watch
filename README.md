@@ -178,7 +178,8 @@ The timeline requests `archive_count=0` to skip counting the entire archive. The
 ### Eval runs
 
 Open `/evals` with the existing viewer key. The page polls the read-only
-`/api/evals` every 15 seconds. A deployment maps its benchmark arms in
+`/api/evals` every 15 seconds. The live call badge shows time since submission
+for queued calls and time since dispatch for running calls. A deployment maps its benchmark arms in
 `$OBSERVATORY_STATE/eval-lanes.json`. Each row supplies a display label, host,
 `cases` (the eval repo's one-case-per-line suite), `attempt` (an exact ID
 template with a lowercase `{case}`), `ledger` (published checkpoint directory),

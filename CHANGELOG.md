@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+- Label queued duration and running duration separately on the eval page.
+
 - Keep live state updates from rebuilding retained tracks. Coalesce live history refreshes and preserve paged history.
 - Display published host compatibility qualifiers in the eval API and page.
 - Display digest-verified short benchmark measurements in the private eval API and page.

@@ -46,7 +46,12 @@ function card(run) {
   else for (const execution of run.executions) {
     const parts = [execution.case, execution.state];
     if (Number.isInteger(execution.completed_calls)) parts.push(execution.completed_calls + ' calls complete');
-    if (Number.isInteger(execution.elapsed_seconds)) parts.push(Math.floor(execution.elapsed_seconds / 60) + ' min on this call');
+    if (Number.isInteger(execution.elapsed_seconds)) {
+      const seconds = execution.elapsed_seconds;
+      const elapsed = seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min';
+      if (execution.state === 'queued') parts.push(elapsed + ' since submission');
+      if (execution.state === 'running') parts.push(elapsed + ' since dispatch');
+    }
     if (Number.isInteger(execution.events)) parts.push(execution.events + ' stream events');
     statuses.push(parts.join(' · '));
   }
