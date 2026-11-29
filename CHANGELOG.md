@@ -3,6 +3,7 @@
 ## 2026-11-29
 
 - Keep live state updates from rebuilding retained tracks. Coalesce live history refreshes and preserve paged history.
+- Display digest-verified short benchmark measurements in the private eval API and page.
 - Add an atomic, repeatable eval lane registration command for deploy workflows.
 - Accept provider samples timestamped with `observed_at` in the eval view.
 

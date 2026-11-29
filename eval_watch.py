@@ -83,6 +83,31 @@ def project(config, now, processes):
     return row
 
 
+def short_benchmark(config):
+    row = dict(label=config['label'], host=config['host'],
+               run_type='short-benchmark', measurements=None)
+    try:
+        report, file_id = published(config['ledger'])
+        if report['schema'] != 'hermes-short-benchmark/1' or report['host'] != config['host']:
+            raise ValueError('Mismatched short benchmark')
+        measurements = []
+        for trial in report['trials']:
+            for arm, result in trial['result']['arms'].items():
+                usage = result['usage']
+                measurements.append(dict(
+                    arm=arm, input_tokens=usage['prompt_tokens'],
+                    restored_tokens=usage['prompt_tokens_details']['cached_tokens'],
+                    prefill_seconds=usage['prompt_eval_duration'],
+                    wall_seconds=result['elapsed'], exact=result['exact'],
+                    correct_rows=result['correct_rows'],
+                    lease_state=trial['lease']['status']))
+        row.update(measurements=measurements, ledger=file_id, model=report['model'],
+                   repetitions=report['repetitions_per_prefix'])
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return row
+
+
 def snapshot(state, now):
     path = state / 'eval-lanes.json'
     if not path.exists():
@@ -94,7 +119,9 @@ def snapshot(state, now):
         processes = None
     rows = []
     for config in configs:
-        if 'cases' in config:
+        if config.get('run_type') == 'short-benchmark':
+            rows.append(short_benchmark(config))
+        elif 'cases' in config:
             rows.append(project(config, now, processes))
         else:
             rows.append(dict(label=config['label'], host=config['host'], planned=True,

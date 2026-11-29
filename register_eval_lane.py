@@ -7,21 +7,25 @@ from tempfile import NamedTemporaryFile
 
 
 def register(state, lane):
-    required = ('label', 'host', 'attempt', 'cases', 'ledger', 'sample', 'controller')
+    short = lane.get('run_type') == 'short-benchmark'
+    required = ('label', 'host', 'ledger', 'benchmark_id') if short else (
+        'label', 'host', 'attempt', 'cases', 'ledger', 'sample', 'controller')
     if any(not isinstance(lane.get(key), str) or not lane[key] for key in required):
-        raise ValueError('Eval lane requires a label, host, attempt and source paths')
-    if lane['attempt'].count('{case}') != 1:
-        raise ValueError('Attempt template must contain one {case}')
-    if len(set(Path(lane['cases']).read_text().split())) == 0:
-        raise ValueError('Empty case list')
+        raise ValueError('Missing eval lane identity or sources')
+    identity = 'benchmark_id' if short else 'attempt'
+    if not short:
+        if lane['attempt'].count('{case}') != 1:
+            raise ValueError('Attempt template must contain one {case}')
+        if not Path(lane['cases']).read_text().split():
+            raise ValueError('Empty case list')
     path = state / 'eval-lanes.json'
     with (state / 'eval-lanes.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         rows = json.loads(path.read_bytes()) if path.exists() else []
         for row in rows:
-            if row.get('attempt') == lane['attempt']:
+            if row.get(identity) == lane[identity]:
                 if row != lane:
-                    raise ValueError('Attempt already registered with different sources')
+                    raise ValueError('Lane already registered with different sources')
                 return
         with NamedTemporaryFile(mode='w', dir=state, delete=False) as tmp:
             json.dump([*rows, lane], tmp, indent=2)

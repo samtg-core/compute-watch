@@ -198,3 +198,15 @@ SHA-256. Local process presence, series hold and exact-owner provider executions
 are independent observations. A fresh empty sample means no model call was
 seen. Failed reads and samples older than `fresh_seconds` (default 120)
 produce unknown coverage. No command lines, prompts or traces reach the page.
+
+Short benchmark manifests use `run_type: short-benchmark`, a stable
+`benchmark_id`, `label`, `host` and `ledger`. The ledger directory follows
+the same published pointer and receipt checks. The pointer must refer to a
+`hermes-short-benchmark/1` report. Register from the run manifest on the
+viewer host. Publish the pointer only after verifying the uploaded report.
+The private `GET /api/evals` uses the same viewer session as the page and
+returns `at` (Unix seconds) and `lanes`. Short benchmark rows expose
+`measurements` (null if the report is unverified), with input and restored
+token counts, prefill and wall times in seconds, exactness, correct row
+count and final lease state. Full suites continue to expose case verdicts
+and separately timestamped provider observations. Pages poll every 15 seconds.

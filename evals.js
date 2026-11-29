@@ -10,6 +10,20 @@ function node(tag, value, cls) {
 function card(run) {
   const article = node('article', '', 'pool');
   article.append(node('span', run.host, 'eyebrow'), node('h2', run.label));
+  if (run.run_type === 'short-benchmark') {
+    article.append(node('span', 'Short benchmark', 'badge'));
+    if (!run.measurements) {
+      article.append(node('p', 'Verified measurements unavailable'));
+      return article;
+    }
+    for (const m of run.measurements) {
+      article.append(node('p', `${m.input_tokens.toLocaleString()} tokens · ${m.arm} · ` +
+        `${m.restored_tokens.toLocaleString()} restored · ${m.prefill_seconds.toFixed(2)} s prefill · ` +
+        `${m.wall_seconds.toFixed(2)} s total · ${m.correct_rows} correct rows`));
+    }
+    article.append(node('small', `Ledger #${run.ledger} · ${run.repetitions} repetition(s) per input size`));
+    return article;
+  }
   if (run.planned) {
     article.append(node('p', run.parked ? 'Parked' : 'Planned'));
     return article;
@@ -39,19 +53,25 @@ function card(run) {
   if (run.observed) article.append(node('small', 'Provider sampled ' + new Date(run.observed * 1000).toLocaleString()));
   return article;
 }
+let renderedLanes = null;
 async function refresh() {
   try {
     const res = await fetch('/api/evals', {cache: 'no-store'});
     if (res.status === 401) {
       login.hidden = false;
       lanes.replaceChildren();
+      renderedLanes = null;
       sync.textContent = 'Viewer locked';
       return;
     }
     if (!res.ok) throw Error();
     const data = await res.json();
     login.hidden = true;
-    lanes.replaceChildren(...data.lanes.map(card));
+    const revision = JSON.stringify(data.lanes);
+    if (revision !== renderedLanes) {
+      lanes.replaceChildren(...data.lanes.map(card));
+      renderedLanes = revision;
+    }
     sync.textContent = data.lanes.length ? 'Updated ' + new Date(data.at * 1000).toLocaleTimeString() : 'No eval runs configured';
   } catch {
     sync.textContent = 'Refresh failed · displayed observations may be stale';
