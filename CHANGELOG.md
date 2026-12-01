@@ -1,5 +1,46 @@
 # Compute watch changes
 
+## 2026-11-29
+
+- Label queued duration and running duration separately on the eval page.
+
+- Keep live state updates from rebuilding retained tracks. Coalesce live history refreshes and preserve paged history.
+- Display published host compatibility qualifiers in the eval API and page.
+- Display digest-verified short benchmark measurements in the private eval API and page.
+- Add an atomic, repeatable eval lane registration command for deploy workflows.
+- Accept provider samples timestamped with `observed_at` in the eval view.
+
+## 2026-11-28
+
+- Add a private eval runs page with published scores, observed executions, local runner presence and park markers.
+
+## 2026-11-27
+
+- Page through week and all-retained tracks without waiting for a full-range count.
+
+- Show a loading message while fetching retained cards. Seek directly through the facet indexes and skip the global archive count for timeline requests.
+
+## 2026-11-12
+
+- Correct mixed registry lease snapshots: queued rows no longer count as active
+  reservations or produce reservation-observed events. Deduplicate queue IDs,
+  preserve unknown statuses and mark retained rows unknown when coverage is lost.
+
+- Add `kind: image-store` to configured queues: a read-only private JSON/kqueue
+  subscription, explicit service/resource binding and separate image-job cards.
+- Separate image coverage from model inference counts. Show recorded job states,
+  logical store debt, unresolved admission, delivery/publication reconciliation,
+  and distinct claim references including shared batches. Historical terminal
+  pointers do not become retained capacity; HTTP refusals are outside store scope.
+- Retain observations rather than inventing unseen lifecycle transitions. Missing,
+  replaced, malformed or disconnected sources stay unknown with prior data kept.
+- Keep raw requests, credentials, image bytes and exception messages out of the
+  reader, viewer, archive and export. No workload dispatch, release or restart.
+
+Validation: metadata/privacy/batch/unknown-source and real atomic-replacement
+reader controls; server coverage, resource/history replay and source isolation;
+shipped-browser image/model separation and one-claim/many-jobs accounting.
+
 ## 2026-11-10
 
 - One host lane per machine: an optional `hosts` list beside the single `host`

@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import history as history_store
+import image_store
+import eval_watch
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
 CONFIG_PATH = Path(os.environ.get('OBSERVATORY_CONFIG', str(Path.home()/'.config/samcloud/compute-watch.json'))).expanduser()
@@ -100,7 +102,7 @@ def save_projection(key):
 
 def queue_baseline(row,source_id,service_id=None):
     with LOCK:
-        state={'source_id':source_id,'service_id':service_id,'baseline_cursor':row['event_cursor'],
+        state={'source_id':source_id,'service_id':service_id,'queue_kind':'model','baseline_cursor':row['event_cursor'],
             'executions':{r['id']:{'state':r['state'],'owner':r['owner'],'grant_id':r['grant_id'],
                 'resource_id':r.get('resource')} for r in row['requests']},
             'baseline_observed_at':row['observed_at']}
@@ -326,7 +328,7 @@ def queue_events(setting):
     code=(HERE/'readers/queue-event-stream.py').read_text()
     with LOCK:
         SOURCES[source_name]={'ok':False,'checked':time.time(),'mode':'event_stream','source_id':identity[:12],
-            'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[])}
+            'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[]),'queue_kind':'model'}
     while True:
         process=None
         try:
@@ -360,7 +362,7 @@ def queue_events(setting):
                         DB.commit()
                 with LOCK:
                     SOURCES[source_name]={'ok':True,'checked':time.time(),'sample':time.time(),
-                                      'source_id':identity[:12],'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[]),'mode':'event_stream','cursor':row.get('event',{}).get('seq',row.get('after'))}
+                                      'source_id':identity[:12],'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[]),'mode':'event_stream','queue_kind':'model','cursor':row.get('event',{}).get('seq',row.get('after'))}
                 changed()
             raise ConnectionError('Event subscription ended')
         except Exception as error:
@@ -374,6 +376,153 @@ def queue_events(setting):
                 process.wait()
                 STREAM_PROCESSES.discard(process)
         time.sleep(5)  # transport reconnect only, not queue/state polling
+
+
+def image_snapshot(row, source_id, setting):
+    """Fold allowlisted observed state, without inventing lifecycle history."""
+    if row.get('schema') != 1:
+        raise ValueError('unsupported image snapshot')
+    projection = image_store.project(row, wire=True)
+    observed = image_store.number(row['observed_at'])
+    version = image_store.revision(projection)
+    if row.get('snapshot_id') != version:
+        raise ValueError('image snapshot identity mismatch')
+    resources = setting.get('resource_ids', [])
+    if len(resources) != 1 or not setting.get('service_id'):
+        raise ValueError('image source needs explicit single resource/service binding')
+    base_meta = {'service_id': setting['service_id'], 'resource_id': resources[0]}
+    with LOCK:
+        previous = CURRENT.setdefault('queues', {}).get(source_id)
+        if previous is not None:
+            if previous.get('queue_kind') != 'image':
+                raise ValueError('source identity already belongs to another reader')
+            if previous.get('store_id') != projection['store_id']:
+                raise ValueError('image store replaced; explicit source reconciliation required')
+            if set(previous['jobs']) - set(projection['jobs']):
+                raise ValueError('image jobs disappeared; coverage unknown')
+            if any(previous['jobs'][jid]['created_at'] != job['created_at']
+                   for jid, job in projection['jobs'].items() if jid in previous['jobs']):
+                raise ValueError('image job identity changed')
+        events = []
+        if previous is None:
+            events.append({'kind': 'image_store_event', 'id': f'model:image/{source_id}/{projection["store_id"]}/baseline/{observed}',
+                'at': observed, 'title': 'Image service · baseline observed',
+                'detail': f'{len(projection["jobs"])} stored jobs · prior lifecycle not replayed',
+                'actor': None, 'event_type': 'image_store_snapshot', 'metadata': base_meta})
+        else:
+            for jid, job in projection['jobs'].items():
+                def signature(value, snapshot):
+                    return ({k: v for k, v in value.items() if k != 'updated_at'},
+                            snapshot['debt'].get(jid), jid in snapshot['unresolved_job_ids'],
+                            snapshot['delivery'].get(jid))
+                old = previous['jobs'].get(jid)
+                if old is not None and signature(old, previous) == signature(job, projection):
+                    continue
+                batch_id = next((bid for bid, b in projection['warm_batches'].items() if jid in b['members']), None)
+                meta = {**base_meta, 'job_id': jid, 'lease_id': job['lease_id'],
+                        'output_file_id': job['output_file_id'], 'batch_id': batch_id,
+                        'state': job['state'], 'requester_id': job['owner']}
+                events.append({'kind': 'image_store_event', 'id': f'model:image/{source_id}/{projection["store_id"]}/{jid}/{observed}',
+                    'at': observed, 'title': f'{job["owner"]} · image {jid} · observed {job["state"]}',
+                    'detail': 'Snapshot observation; intermediate states may be unobserved · '
+                              f'attempts {job["attempts"]} · store debt {jid in projection["debt"]} · '
+                              f'delivery pending {projection["delivery"].get(jid,{}).get("pending",False)}',
+                    'actor': job['owner'], 'event_type': 'image_job_observed', 'metadata': meta})
+        if events:
+            with (STATE/'image-store-events.jsonl').open('a') as archive:
+                for value in events:
+                    archive.write(json.dumps(value)+'\n')
+                archive.flush(); os.fsync(archive.fileno())
+            for value in events:
+                event('model', value['id'], value['at'], value['title'], value['detail'],
+                      actor=value['actor'], metadata=value['metadata'], kind=value['event_type'], event_id=value['id'])
+        CURRENT['queues'][source_id] = {**projection, 'queue_kind': 'image', 'source_id': source_id,
+            'service_id': setting['service_id'], 'resource_ids': resources,
+            'snapshot_id': version, 'observed_at': observed}
+        save_projection('queues'); DB.commit()
+
+
+def image_stream_row(row, source_name, source_id, setting):
+    try:
+        _image_stream_row(row, source_name, source_id, setting)
+    except Exception as exc:
+        with LOCK:
+            SOURCES[source_name] = {**SOURCES.get(source_name, {}), 'ok': False,
+                'checked': time.time(), 'queue_kind': 'image', 'mode': 'event_stream',
+                'source_id': source_id, 'service_id': setting['service_id'],
+                'resource_ids': setting['resource_ids'], 'error': type(exc).__name__}
+        changed()
+        raise
+
+
+def _image_stream_row(row, source_name, source_id, setting):
+    observed = image_store.number(row['observed_at'])
+    kind = row.get('kind')
+    if kind == 'image_store_snapshot':
+        image_snapshot(row, source_id, setting)
+        available, error = True, None
+    elif kind == 'image_store_heartbeat':
+        available = image_store.flag(row['available']) and source_id in CURRENT.get('queues', {})
+        error = row.get('error_type')
+    elif kind == 'image_store_unavailable':
+        available, error = False, row.get('error_type')
+    else:
+        raise ValueError('unexpected image stream record')
+    if error is not None and (not isinstance(error, str) or not re.fullmatch(r'[A-Z][A-Za-z0-9_]{0,79}', error)):
+        error = 'SourceUnavailable'
+    with LOCK:
+        SOURCES[source_name] = {'ok': available, 'checked': time.time(),
+            'sample': observed, 'mode': 'event_stream', 'queue_kind': 'image',
+            'source_id': source_id, 'service_id': setting['service_id'],
+            'resource_ids': setting['resource_ids'], 'error': error}
+    changed()
+
+
+def image_events(setting):
+    path = setting['store']
+    if not Path(path).is_absolute() or len(setting.get('resource_ids', [])) != 1 or not setting.get('service_id'):
+        raise ValueError('image source needs absolute path and explicit service/resource')
+    identity = setting.get('source_id') or hashlib.sha256(json.dumps(['image-store', setting['route'], path]).encode()).hexdigest()
+    source_id, source_name = identity[:12], 'queue:'+setting['name']
+    with LOCK:
+        SOURCES[source_name] = {'ok': False, 'checked': time.time(), 'mode': 'event_stream',
+            'queue_kind': 'image', 'source_id': source_id, 'service_id': setting['service_id'],
+            'resource_ids': setting['resource_ids']}
+    code = (HERE/'image_store.py').read_text()
+    while True:
+        process = None
+        try:
+            remote = setting['route']+' -- '+shlex.join([setting.get('python', '/usr/bin/python3'), '-u', '-c', code, '--store', path])
+            process = subprocess.Popen([str(ROOT/'samcloud/bin/sc-ssh'), remote],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            STREAM_PROCESSES.add(process)
+            for line in process.stdout:
+                image_stream_row(json.loads(line), source_name, source_id, setting)
+            raise ConnectionError('Image metadata subscription ended')
+        except Exception as exc:
+            with LOCK:
+                SOURCES[source_name] = {**SOURCES.get(source_name, {}), 'ok': False,
+                    'checked': time.time(), 'error': type(exc).__name__}
+            changed()
+        finally:
+            if process is not None:
+                if process.poll() is None: process.terminate()
+                process.wait(); STREAM_PROCESSES.discard(process)
+        time.sleep(5)  # Viewer reconnect only; no workload dispatch or state poll.
+
+
+def queue_source(setting):
+    kind = setting.get('kind', 'model-journal')
+    try:
+        if kind == 'model-journal': queue_events(setting)
+        elif kind == 'image-store': image_events(setting)
+        else: raise ValueError('unsupported queue reader kind')
+    except Exception as exc:
+        with LOCK:
+            SOURCES['queue:'+setting['name']] = {'ok': False, 'checked': time.time(),
+                'queue_kind': 'image' if kind == 'image-store' else 'unknown',
+                'resource_ids': setting.get('resource_ids', []), 'error': type(exc).__name__}
+        changed()
 
 def close_streams():
     for process in tuple(STREAM_PROCESSES):
@@ -466,10 +615,36 @@ def resource_row(row):
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
+    if any(not isinstance(lease['id'], str) or not lease['id']
+           for name in ('leases','queue','unsettled') for lease in safe[name]):
+        raise ValueError('lease snapshot missing identity')
+    # Resource detail includes queued rows in `leases` as well as its queue
+    # summary. Only an explicit active status is a current reservation.
+    queued = {lease['id']: lease for lease in safe['queue']}
+    unsettled = {lease['id'] for lease in safe['unsettled']}
+    active, unknown = {}, {}
+    if set(queued) & unsettled:
+        raise ValueError('conflicting queue and unsettled lease snapshot')
+    for lease in safe['leases']:
+        ident = lease['id']
+        if lease['status'] == 'queued':
+            if ident in unsettled:
+                raise ValueError('queued lease also unsettled')
+            queued[ident] = {**queued.get(ident, {}), **lease}
+        elif lease['status'] == 'active':
+            if ident in queued or ident in unsettled:
+                raise ValueError('active lease also queued or unsettled')
+            active[ident] = lease
+        elif ident not in queued and ident not in unsettled:
+            unknown[ident] = lease
+    if set(active) & set(queued) or set(unknown) & (set(active) | set(queued)):
+        raise ValueError('conflicting lease statuses')
+    safe.update(leases=list(active.values()), queue=list(queued.values()),
+                unknown_leases=list(unknown.values()))
     with LOCK:
         old = CURRENT.setdefault('resources',{}).get(row.get('id'),{})
         CURRENT['resources'][row.get('id')]=safe
-    old_ids = {x['id']: x for x in old.get('leases', [])}
+    old_ids = {x['id']: x for x in old.get('leases', []) if x.get('status') == 'active'}
     new_ids = {x['id']: x for x in safe['leases']}
     for ident, lease in new_ids.items():
         if ident not in old_ids:
@@ -619,7 +794,8 @@ def history_result(query):
         return history_store.query(HISTORY_DB,start=float(value('start',0)),
             end=float(value('end',time.time())),limit=int(value('limit',300)),before=before,
             service=value('service'),actor=value('actor'),thread=value('thread'),resource=value('resource'),
-            capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1')
+            capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1',
+            archive_count=value('archive_count')!='0', match_counts=value('match_counts')!='0')
 
 
 def backfill_history():
@@ -629,7 +805,7 @@ def backfill_history():
         SOURCES['history']={'ok':True,'state':'indexing','checked':time.time(),'sample':time.time()}
     try:
         history_store.import_archives(db,[STATE/name for name in (
-            'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl')])
+            'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl','image-store-events.jsonl')])
         with LOCK:
             SOURCES['history']={'ok':True,'state':'ready','checked':time.time(),'sample':time.time(),
                 'note':'Indexed retained event archives; old missing identifiers remain unknown'}
@@ -699,6 +875,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400,{'error':'Invalid history query'})
         if self.path == '/health':
             return self.send(200, {'viewer': 'up', 'note': 'Not a statement about observed systems'})
+        if self.path == '/api/evals':
+            if not self.allowed():
+                return self.send(401, {'error': 'unlock required'})
+            try:
+                return self.send(200, eval_watch.snapshot(STATE, time.time()))
+            except (OSError, KeyError, TypeError, ValueError):
+                return self.send(503, {'error': 'Eval sources unavailable'})
         if self.path == '/api/state':
             return self.send(200, snapshot()) if self.allowed() else self.send(401, {'error': 'unlock required'})
         if self.path == '/api/stream':
@@ -724,6 +907,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app-v2.js', 'text/javascript'),
                  '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+        files.update({'/evals': ('evals.html', 'text/html; charset=utf-8'),
+                      '/evals.js': ('evals.js', 'text/javascript')})
         if self.path not in files:
             return self.send(404, {})
         name, kind = files[self.path]
@@ -776,7 +961,7 @@ def main():
             threading.Thread(target=source, args=(source_name, 30, lambda s=setting, n=source_name: host(s, n)), daemon=True).start()
     if 'queue' in enabled:
         for setting in CONFIG.get('queues',[]):
-            threading.Thread(target=queue_events,args=(setting,),daemon=True).start()
+            threading.Thread(target=queue_source,args=(setting,),daemon=True).start()
     if 'rail-events' in enabled:
         for setting in CONFIG.get('rails',[]):
             threading.Thread(target=rail_events,args=(setting,),daemon=True).start()

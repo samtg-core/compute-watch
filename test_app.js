@@ -27,7 +27,7 @@ assert.equal(vm.runInContext("selectedRange('week',1000000,runs).start",context)
 console.log('3 run/history range checks passed');
 vm.runInContext('last='+JSON.stringify({sources:{resource:{ok:true,sample:now},host:{ok:true,sample:now},
   queue:{mode:'event_stream',ok:true,checked:now},history:{state:'ready'}},current:{resource:{
-  last_stats:new Date().toISOString(),utilisation:{compute_pct:1},leases:[{id:'L1',service_id:'host/unity-service',memory_mb:8}],queue:[],unsettled:[]}},runs:[{id:'r1',title:'last run',start:10,end:20,status:'closed',results:'recorded result',ref:'https://example.com/run'}]})+';',context);
+  last_stats:new Date().toISOString(),utilisation:{compute_pct:1},leases:[{id:'L1',status:'active',service_id:'host/unity-service',memory_mb:8}],queue:[],unsettled:[]}},runs:[{id:'r1',title:'last run',start:10,end:20,status:'closed',results:'recorded result',ref:'https://example.com/run'}]})+';',context);
 elements.get('window').value='latest';
 vm.runInContext('historyData='+JSON.stringify({events:[{id:'lease',lane:'model',at:10,title:'Unity reserved',
   detail:'not execution',service_id:'host/unity-service',metadata:{lease_id:'L1'}}],counts:{model:1},
@@ -36,7 +36,13 @@ assert.equal(elements.get('timeline').children.length,1);
 assert.ok(elements.get('providers').children.some(e=>e.textContent.includes('unity-service')));
 assert.ok(elements.get('run-summary').children.some(e=>e.textContent==='recorded result'));
 assert.ok(elements.get('history-status').textContent.includes('1 of 1'));
-console.log('4 integrated DOM checks passed');
+elements.get('window').value='all';
+assert.equal(vm.runInContext("historyParams().get('match_counts')",context),'0');
+vm.runInContext('historyData.counts=null;renderHistory()',context);
+assert.ok(elements.get('history-status').textContent.includes('1 matching event loaded'));
+assert.equal(elements.get('timeline').children.length,1);
+elements.get('window').value='latest';
+console.log('integrated DOM checks passed');
 
 vm.runInContext("historyData.resources=['obelisk/gpu-0','slice/gpu-0'];renderFilters();",context);
 elements.get('resource-filter').value='obelisk/gpu-0';
@@ -87,3 +93,53 @@ assert.ok(!cards.some(c=>c.includes('slice/gpu-0')&&c.includes('warning')));
 vm.runInContext("delete last.current.hosts;last.current.host={resource_ids:['slice/gpu-0'],pressure:'4',swap:''};renderCurrent()",context);
 assert.ok(elements.get('compute-pools').children.map(c=>c.children.map(x=>x.textContent).join(' | ')).some(c=>c.includes('slice/gpu-0')&&c.includes('Host pressure critical · swap used unknown')));
 console.log('4 per-host pressure/swap lane checks passed');
+
+const imageJob={id:'job-0001',owner:'caller',state:'running',lease_id:'lease_shared',attempts:1,updated_at:10};
+const imageState={queue_kind:'image',source_id:'images',observed_at:now,jobs:{'job-0001':imageJob,
+  'job-0002':{...imageJob,id:'job-0002',state:'publishing'}},debt:{'job-0001':'lease_shared','job-0002':'lease_shared'},
+  debt_claim_references:['lease_shared'],unresolved_job_ids:[],delivery:{},counts:{total:2,running:1,queued:0,admitting:0,publishing:1,
+    debt_jobs:2,debt_claim_references:1,unresolved_admissions:0,pending_delivery:0,publication_reconciliation:0,unsettled_batches:1,historical_claim_references:0}};
+vm.runInContext('last='+JSON.stringify({sources:{
+  'queue:model':{mode:'event_stream',ok:false,checked:now,source_id:'model',resource_ids:['host/gpu'],queue_kind:'model'},
+  'queue:images':{mode:'event_stream',ok:true,checked:now,source_id:'images',resource_ids:['host/gpu'],service_id:'host/image-service',queue_kind:'image'}},
+  current:{resources:{a:{id:'host/gpu',leases:[]}},queues:{images:imageState,
+    model:{source_id:'model',executions:{old:{state:'running',resource_id:'host/gpu'}}}}},runs:[]})+';',context);
+elements.get('resource-filter').value='';
+vm.runInContext('renderCurrent()',context);
+assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='1 running / 0 waiting'));
+assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent.includes('1 distinct store-debt refs')));
+const imageText=elements.get('image-jobs').children.flatMap(x=>[x.textContent,...x.children.map(y=>y.textContent)]).join('|');
+assert.ok(imageText.includes('2 debt jobs → 1 distinct claim refs'));
+assert.ok(imageText.includes('HTTP validation refusals may never enter the store'));
+vm.runInContext("last.sources['queue:images'].ok=false;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('image-jobs').children.some(x=>x.children.some(y=>y.textContent==='Current image state unknown · prior snapshot retained')));
+elements.get('resource-filter').value='another-host/gpu';
+vm.runInContext('renderCurrent()',context);
+assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('metrics').children[4].children.some(x=>x.textContent==='No image-store coverage for this selection'));
+console.log('8 independent image/inference/debt/coverage browser checks passed');
+
+// Resource detail includes both active and queued leases. Only explicit active
+// rows reserve memory; a missing registry read must not display current zeros.
+vm.runInContext('last='+JSON.stringify({sources:{'resource:host/gpu':{ok:true,checked:now,sample:now}},
+  current:{resources:{a:{id:'host/gpu',leases:[{id:'text',status:'active',service_id:'host/model-service'},
+    {id:'image',status:'queued',service_id:'host/image-service'}],queue:[{id:'image',service_id:'host/image-service'}],
+    unknown_leases:[{id:'unclassified'}],unsettled:[]}}},runs:[]})+';',context);
+elements.get('resource-filter').value='';vm.runInContext('renderCurrent()',context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='1 active / 1 waiting'));
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent.includes('1 unknown-status')));
+assert.equal(elements.get('providers').children.filter(x=>x.textContent.includes('image-service')).length,1);
+vm.runInContext("last.sources['resource:host/gpu'].ok=false;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='Unknown'));
+assert.ok(elements.get('providers').children.some(x=>x.textContent.includes('Last observed; current unknown')));
+vm.runInContext("last.sources['resource:host/gpu'].ok=true;last.sources['resource:host/gpu'].checked=Date.now()/1000-61;renderCurrent()",context);
+assert.ok(elements.get('metrics').children[3].children.some(x=>x.textContent==='Unknown'));
+console.log('6 registry mixed-status/dedup/coverage browser checks passed');
+
+const timeline=elements.get('timeline');
+const currentChildren=timeline.children;
+vm.runInContext('acceptState({...last,history_revision:999})',context);
+assert.equal(timeline.children,currentChildren,'live SSE leaves rendered history alone');
+assert.equal(timeline.children.length,1);

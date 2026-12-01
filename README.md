@@ -17,7 +17,19 @@ does not turn the NOW cards into reconstructed past utilisation.
 Inference counts come only from connected configured model journals. A pool
 without a journal says so; disconnected coverage is unknown, not zero work.
 Reported memory is a last telemetry sample, not a guaranteed admission budget.
-A lease is reserved capacity, not proof of active inference.
+A lease is reserved capacity, not proof of active inference. Registry resource
+detail can include queued leases in its `leases` array: only explicit `active`
+rows count as reserved, and queue summaries are deduplicated by exact lease ID.
+Unknown statuses are shown separately. Lost registry coverage retains prior rows
+labelled as historical observations; it does not report current zero capacity debt.
+
+Image jobs have their own connected store view, separate from inference counts.
+It distinguishes queued/admitting/running/publishing jobs, store debt, unresolved
+admission, publication reconciliation and pending delivery. Ten batch members can
+reference one lease; claim references are deduplicated. Terminal historical lease
+IDs are provenance, not retained capacity. Store debt is not proof of registry
+charge: compare the registry claims view. HTTP validation refusals may never reach
+the store, so zero stored rejections is not proof that requests succeeded.
 
 Agent observations are collapsed by default and ordered by last activity. They
 remain unjoined to compute unless a source supplies an explicit resource identity.
@@ -63,6 +75,13 @@ Config fields:
 - queues: independent journal readers. Each has name, route, absolute journal,
   service_id, resource_ids and optional python path. Each source has its own
   cursor/projection, so one host cannot overwrite another.
+- A queue entry with `kind: "image-store"` uses an absolute `store` JSON path
+  instead of `journal`, plus name, route, service_id and exactly one explicit
+  resource_id in `resource_ids`. Optional python chooses the existing remote
+  interpreter; the reader uses only the standard library. Existing entries
+  default to `kind: "model-journal"`; their cursors/identities are unchanged.
+  Image source identity derives from kind/route/path; never reuse a model source's
+  `source_id`. Add private fleet paths only to deployment JSON, not Git.
 - source_id on a queue entry is optional and preserves a pre-existing cursor
   namespace during deployment migration. For new readers, identity derives from
   route plus journal path. Do not reuse an ID for a different journal.
@@ -93,6 +112,27 @@ They run through the existing SSH helper without importing or changing a worker.
 Unsupported notification platforms fail coverage rather than polling a live
 journal. Hardware snapshots remain sampled.
 
+`image_store.py` is the self-contained image reader, sent through the same SSH
+helper. It imports no observed service and opens its regular mode0600 JSON file
+read-only. A parent-directory kqueue subscription observes atomic replacements;
+there is no state polling fallback or new workload notification/poller. The
+directory must be private. Snapshot reads refuse an in-read replacement, malformed
+or oversized input (64MiB bound), unsupported schema and inconsistent identifiers.
+Failures retain prior data with unknown coverage, never an invented empty queue.
+A changed store identity or disappearing jobs requires explicit reconciliation.
+
+Only allowlisted job/claim/output IDs, owner, states, counters and debt/delivery
+flags cross the reader boundary. Request bodies, prompts, image bytes, credentials,
+arbitrary metadata, receipt bodies and exception messages do not. The viewer
+applies the allowlist again. Use `python3 image_store.py --store /absolute/jobs.json
+--once` for a bounded metadata read; it reports an unavailable record on failure.
+
+Initial image state is a baseline observation, not replayed historical completions.
+Later history entries are labelled snapshot observations at observation time;
+intermediate states may be missed. Sampler-only timestamp updates are not new
+lifecycle events. Heartbeats establish transport coverage, not new work or GPU
+activity. Image observation archives replay idempotently into retained history.
+
 History is retained in a private WAL SQLite index, independently of bounded live
 cards. Raw metadata JSONL archives are retained too. Import offsets are bound to
 archive identity; complete-line replay is idempotent. Existing indexes are not
@@ -113,7 +153,7 @@ coverage. Prompts, tool contents, comment bodies and credentials are excluded.
 
 Core checks:
 
-    python3 -m unittest test_history test_server test_readers -q
+    python3 -m unittest test_history test_server test_readers test_image_store test_image_server -q
     node test_app.js
 
 The synthetic loopback preview is diagnostics/preview-dashboard.py. It starts no
@@ -125,10 +165,54 @@ After updating, restart only the viewer via its deployment service manager. Its
 own read-only subscriptions close and reconnect from saved cursors; observed
 agents, services and claims are unaffected. Verify /health, authenticated
 /api/state and /api/history, per-resource source coverage and browser selection.
-Reload the browser for updated scripts.
+Reload the browser for updated scripts. Live state refreshes the current cards independently of retained history. The live history view coalesces refreshes and keeps manually loaded pages in place.
 
 Keep code/readers/tests/config example/docs committed and pushed together when
 they change. Update CHANGELOG.md and configuration docs with behaviour changes.
 Private state/, databases, logs and credentials stay ignored. Git publication
 uses repository-scoped ephemeral tokens from the Samcloud GitHub broker; no
 credential is stored in the remote URL or checkout.
+
+The timeline requests `archive_count=0` to skip counting the entire archive. The week and all-retained views also request `match_counts=0` and show the number loaded. The next-page cursor and filter choices still cover the selection. By default the API returns both exact lane totals and the archive count.
+
+### Eval runs
+
+Open `/evals` with the existing viewer key. The page polls the read-only
+`/api/evals` every 15 seconds. The live call badge shows time since submission
+for queued calls and time since dispatch for running calls. A deployment maps its benchmark arms in
+`$OBSERVATORY_STATE/eval-lanes.json`. Each row supplies a display label, host,
+`cases` (the eval repo's one-case-per-line suite), `attempt` (an exact ID
+template with a lowercase `{case}`), `ledger` (published checkpoint directory),
+`sample` (provider execution sampler NDJSON) and `controller` (a local Python
+runner command regex). An optional `hold` file records a series park.
+An optional `qualification_attempt` identifies the exact unscored E0 seat's attempt ID. Its live execution appears alongside scored cases without entering the denominator.
+A planned row has just host, label and hold. Add a mapping when introducing a
+new series. When the deploy has confirmed the suite, attempt namespace and
+source paths, run `python3 register_eval_lane.py STATE SERIES_MANIFEST` on
+the viewer host. Generate the manifest from the same inputs as the runner.
+Registration is atomic and repeatable and rejects source changes for an existing
+attempt namespace. Case progress and execution state update without editing the map.
+
+Scores and model identities come from the ledger referenced by
+`published-ledger.json`, checked against its upload receipt's file ID and
+SHA-256. Local process presence, series hold and exact-owner provider executions
+are independent observations. A fresh empty sample means no model call was
+seen. Failed reads and samples older than `fresh_seconds` (default 120)
+produce unknown coverage. No command lines, prompts or traces reach the page.
+
+Short benchmark manifests use `run_type: short-benchmark`, a stable
+`benchmark_id`, `label`, `host` and `ledger`. The ledger directory follows
+the same published pointer and receipt checks. The pointer must refer to a
+`hermes-short-benchmark/1` report. Register from the run manifest on the
+viewer host. Publish the pointer only after verifying the uploaded report.
+The private `GET /api/evals` uses the same viewer session as the page and
+returns `at` (Unix seconds) and `lanes`. Short benchmark rows expose
+`measurements` (null if the report is unverified), with input and restored
+token counts, cache budget, prefill and wall times in seconds, exactness, correct row
+count and final lease state. Full suites continue to expose case verdicts
+and separately timestamped provider observations. Pages poll every 15 seconds.
+
+Host compatibility qualifiers use the same report manifest fields with
+`run_type: qualification` and a `hermes-qualification-evidence/1` report.
+They expose a classification, host and required OS versions, provider and
+final lease state. A qualification does not contribute a case verdict.

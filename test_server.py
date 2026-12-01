@@ -93,6 +93,46 @@ class Tests(unittest.TestCase):
         self.assertNotIn('residency',s.snapshot()['events'][0]['title'])
         self.assertEqual(s.CURRENT['resources']['host/gpu']['leases'][0]['service_id'],'host/unity-service')
 
+    def test_registry_mixed_lease_list_deduplicates_waiter_without_reservation_event(self):
+        s.resource_row({'id':'host/gpu', 'leases':[
+            {'id':'text','status':'active','service_id':'host/model-service','memory_mb':17},
+            {'id':'image','status':'queued','service_id':'host/image-service','memory_mb':36}],
+            'queue':[{'lease_id':'image','service_id':'host/image-service','memory_mb':36}]})
+        row=s.CURRENT['resources']['host/gpu']
+        self.assertEqual([x['id'] for x in row['leases']],['text'])
+        self.assertEqual([x['id'] for x in row['queue']],['image'])
+        self.assertEqual(row['queue'][0]['status'],'queued')
+        self.assertEqual(row['unknown_leases'],[])
+        self.assertEqual([e['title'] for e in s.snapshot()['events']],
+                         ['host/model-service · reservation observed'])
+        s.resource_row({'id':'host/gpu','leases':[
+            {'id':'image','status':'active','service_id':'host/image-service','memory_mb':36}], 'queue':[]})
+        self.assertTrue(any(e['title']=='host/image-service · reservation observed'
+                            for e in s.snapshot()['events']))
+
+    def test_unknown_status_and_unsettled_pointer_never_become_active(self):
+        s.resource_row({'id':'host/gpu','leases':[
+            {'id':'unknown','memory_mb':7}, {'id':'held','status':'expired','memory_mb':36}],
+            'unsettled':[{'lease_id':'held','memory_mb':36}]})
+        row=s.CURRENT['resources']['host/gpu']
+        self.assertEqual(row['leases'],[])
+        self.assertEqual([x['id'] for x in row['unknown_leases']],['unknown'])
+        self.assertEqual([x['id'] for x in row['unsettled']],['held'])
+        self.assertEqual(s.snapshot()['events'],[])
+
+    def test_conflicting_registry_snapshot_refuses_without_replacing_prior(self):
+        s.resource_row({'id':'host/gpu','leases':[{'id':'text','status':'active','memory_mb':17}]})
+        previous=s.CURRENT['resources']['host/gpu']
+        with self.assertRaises(ValueError):
+            s.resource_row({'id':'host/gpu','leases':[{'id':'same','status':'active'}],
+                            'queue':[{'lease_id':'same'}]})
+        with self.assertRaises(ValueError):
+            s.resource_row({'id':'host/gpu','leases':[{'id':'same','status':'active'},
+                            {'id':'same','status':'queued'}]})
+        with self.assertRaises(ValueError):
+            s.resource_row({'id':'host/gpu','queue':[{}]})
+        self.assertIs(s.CURRENT['resources']['host/gpu'],previous)
+
     def test_discovery_is_resource_agnostic_and_partial_failure_keeps_last_sample(self):
         s.CONFIG={'resource_types':['gpu','compute']}
         rows=[{'id':'new-host/metal','type':'gpu'},{'id':'another-host/gpu','type':'compute'},{'id':'headset/seat','type':'accelerator'}]
