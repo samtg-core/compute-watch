@@ -6,6 +6,7 @@ cursors. Native frames lack event wall times: observation time is labelled as
 such rather than substituted for execution time.
 """
 import argparse
+import base64
 import ctypes
 import json
 import os
@@ -13,6 +14,7 @@ from pathlib import Path
 import select
 import struct
 import time
+import zlib
 
 
 TYPES={'message.start','message.complete','tool.start','tool.complete','status.update'}
@@ -168,7 +170,12 @@ if __name__=='__main__':
     scope.add_argument('--thread',type=int,action='append')
     scope.add_argument('--all',action='store_true')
     parser.add_argument('--cursors-json',default='{}')
+    # Linux refuses any single argument over 128 KiB (MAX_ARG_STRLEN); a busy seat's
+    # cursor map passes that as JSON, so the server sends it deflated and base64-encoded.
+    parser.add_argument('--cursors-zb64')
     parser.add_argument('--baseline-existing',action='store_true')
     args=parser.parse_args()
-    stream(args.root,args.thread,json.loads(args.cursors_json),
+    cursors=(json.loads(zlib.decompress(base64.b64decode(args.cursors_zb64))) if args.cursors_zb64
+             else json.loads(args.cursors_json))
+    stream(args.root,args.thread,cursors,
            lambda row:print(json.dumps(row),flush=True),args.baseline_existing)

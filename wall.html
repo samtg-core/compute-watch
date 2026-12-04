@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compute wall</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--bar:#388bfd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:18px 22px}
+header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}h1{font-size:26px;margin:0}#status{color:var(--dim);font-size:15px}
+h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:18px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h3{margin:0 0 6px;font-size:20px;display:flex;justify-content:space-between;gap:8px}.card h3 small{color:var(--dim);font-weight:400;font-size:14px}
+.bar{height:12px;background:#21262d;border-radius:6px;overflow:hidden;margin:6px 0 4px}.bar>i{display:block;height:100%;background:var(--bar)}
+.row{display:flex;justify-content:space-between;gap:10px;font-size:15px;color:var(--dim)}.row b{color:var(--ink);font-weight:600}
+.big{font-size:30px;font-weight:700}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+ul{list-style:none;margin:6px 0 0;padding:0}li{font-size:15px;padding:3px 0;border-top:1px solid #21262d;display:flex;justify-content:space-between;gap:8px}
+li span:last-child{color:var(--dim);white-space:nowrap}
+.pill{display:inline-block;padding:1px 8px;border-radius:9px;font-size:13px;border:1px solid var(--line);color:var(--dim)}
+.pill.run{border-color:var(--ok);color:var(--ok)}.pill.q{border-color:var(--warn);color:var(--warn)}
+form{max-width:420px;margin:80px auto}input{width:100%;padding:10px;font-size:16px;background:#0d1117;color:var(--ink);border:1px solid var(--line);border-radius:6px}
+button{margin-top:10px;padding:8px 14px;font-size:15px}
+footer{margin-top:16px;color:var(--dim);font-size:13px}
+</style></head><body>
+<form id="login" hidden><label>Private viewer key <input id="key" type="password" autocomplete="current-password" required></label><button>Unlock</button><span id="login-error"></span></form>
+<main id="wall" hidden>
+<header><h1>Compute wall</h1><div id="status">Connecting…</div></header>
+<h2>Devices</h2><section id="devices" class="grid"></section>
+<h2>Evals</h2><section id="evals" class="grid"></section>
+<footer>Read-only. Live devices only (memory sampled within the last hour); offline hosts, heartbeats and unjoined agent observations are left out. The full dashboard is at <a href="/" style="color:var(--dim)">/</a>, eval detail at <a href="/evals" style="color:var(--dim)">/evals</a>.</footer>
+</main>
+<script src="/wall.js"></script></body></html>

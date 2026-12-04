@@ -1,6 +1,7 @@
 """Read-only patchwork viewer. No inference, dispatch, receipts or remediation."""
 import datetime as dt
 import atexit
+import base64
 import hashlib
 import hmac
 import json
@@ -14,6 +15,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import zlib
 import sys
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -195,7 +197,8 @@ def rail_events(setting):
             with LOCK:
                 cursors={r[0]:json.loads(r[1]) for r in DB.execute(
                     'SELECT file,value FROM rail_cursors WHERE seat=?',(seat,))}
-            args=['python3','-u','-c',code,'--all','--cursors-json',json.dumps(cursors)]
+            packed=base64.b64encode(zlib.compress(json.dumps(cursors,separators=(',',':')).encode(),9)).decode()
+            args=['python3','-u','-c',code,'--all','--cursors-zb64',packed]
             if not cursors:args.append('--baseline-existing')
             target=setting['route']
             args=[*setting.get('command_prefix',[]),*args]
@@ -611,7 +614,7 @@ def agents():
 def resource_row(row):
     safe = {k: row.get(k) for k in ('id','device_id','type','model','specs','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
     for name in ('leases','queue','unsettled'):
-        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb',
+        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb','exclusive','priority',
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
@@ -650,7 +653,7 @@ def resource_row(row):
         if ident not in old_ids:
             event('model', ident, lease['granted_at'],
                   (lease.get('service_id') or 'Unattributed service')+' · reservation observed',
-                  f'{ident} · {lease["memory_mb"]} MB reserved · not an inference admission or proof of execution',
+                  f'{ident} · {"whole device" if lease.get("exclusive") else str(lease["memory_mb"])+" MB"} reserved · not an inference admission or proof of execution',
                   kind='resource.observed', metadata={**lease,'lease_id':ident,'resource_id':row.get('id')})
     for ident in old_ids.keys()-new_ids.keys():
         event('model', f'{ident}/absent/{int(time.time())}', time.time(), 'Lease no longer in active snapshot',
@@ -908,7 +911,9 @@ class Handler(BaseHTTPRequestHandler):
         files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app-v2.js', 'text/javascript'),
                  '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         files.update({'/evals': ('evals.html', 'text/html; charset=utf-8'),
-                      '/evals.js': ('evals.js', 'text/javascript')})
+                      '/evals.js': ('evals.js', 'text/javascript'),
+                      '/wall': ('wall.html', 'text/html; charset=utf-8'),
+                      '/wall.js': ('wall.js', 'text/javascript')})
         if self.path not in files:
             return self.send(404, {})
         name, kind = files[self.path]
