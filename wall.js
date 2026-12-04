@@ -1,0 +1,125 @@
+'use strict';
+// Compute wall: one screen of live devices and active eval lanes (ticket 1242).
+// Reads the same /api/state stream and /api/evals as the dashboard. Text only via textContent.
+const $ = id => document.getElementById(id);
+const NAMES = {'obelisk-services/gpu-0': 'Obelisk', 'claude-services-slice/gpu-0': 'Slice', 'wafer-services/gpu-metal': 'Wafer'};
+const LIVE_S = 3600;
+let state = null, evals = null, stream = null;
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function ago(seconds) {
+  if (seconds == null || !isFinite(seconds)) return 'unknown';
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 90) return s + 's'; if (s < 5400) return Math.round(s / 60) + 'm';
+  if (s < 172800) return Math.round(s / 3600) + 'h'; return Math.round(s / 86400) + 'd';
+}
+function ts(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? null : t / 1000; }
+function gb(mb) { return mb == null ? '?' : (mb / 1024).toFixed(1); }
+function row(label, value, cls) { const r = el('div', null, 'row'); r.append(el('span', label)); r.append(el('b', value, cls)); return r; }
+
+function executionsFor(resource) {
+  const queues = Object.values(state?.current?.queues || {}).filter(q => q.queue_kind !== 'image');
+  const out = [];
+  for (const q of queues) for (const [id, x] of (q.executions || [])) if (x.resource_id === resource && ['running', 'queued', 'uncertain'].includes(x.state)) out.push(x);
+  return out;
+}
+function hostFor(resource) {
+  const hosts = state?.current?.hosts || {};
+  return Object.values(hosts).find(h => (h.resource_ids || []).includes(resource));
+}
+
+function renderDevices() {
+  const now = state.now, box = $('devices');
+  const resources = Object.values(state.current?.resources || {})
+    .filter(r => now - (ts(r.last_stats) || 0) < LIVE_S)
+    .sort((a, b) => (NAMES[a.id] || a.id).localeCompare(NAMES[b.id] || b.id));
+  box.replaceChildren(...resources.map(r => {
+    const card = el('div', null, 'card'), u = r.utilisation || {};
+    const h = el('h3', NAMES[r.id] || r.device_id || r.id); h.append(el('small', r.id)); card.append(h);
+    const pct = u.memory_total_mb ? Math.round(100 * u.memory_used_mb / u.memory_total_mb) : null;
+    card.append(row('Memory', pct == null ? 'unknown' : `${gb(u.memory_used_mb)} / ${gb(u.memory_total_mb)} GB · ${pct}%`, pct > 90 ? 'bad' : pct > 75 ? 'warn' : ''));
+    const bar = el('div', null, 'bar'), fill = el('i'); fill.style.width = (pct || 0) + '%'; bar.append(fill); card.append(bar);
+    if (u.compute_pct != null) card.append(row('Compute', Math.round(u.compute_pct) + '%'));
+    const host = hostFor(r.id);
+    if (host) {
+      const swap = /used = ([0-9.]+[KMGT]?)/.exec(host.swap || '');
+      const pressure = host.pressure === '1' ? 'normal' : host.pressure === '2' ? 'warning' : host.pressure === '4' ? 'critical' : 'unknown';
+      card.append(row('Pressure · swap', `${pressure} · ${swap ? swap[1] : '?'}`, pressure === 'normal' ? 'ok' : pressure === 'unknown' ? '' : 'bad'));
+    }
+    const ex = executionsFor(r.id), running = ex.filter(x => x.state === 'running'), queued = ex.filter(x => x.state === 'queued');
+    card.append(row('Calls', `${running.length} running · ${queued.length} queued`, running.length ? 'ok' : ''));
+    const leases = (r.leases || []).filter(l => l.status === 'active');
+    const list = el('ul');
+    for (const l of leases) {
+      const li = el('li'); li.append(el('span', (l.holder || l.service_id || l.agent_id || 'unknown') + (l.exclusive ? ' · exclusive' : l.memory_mb ? ` · ${gb(l.memory_mb)} GB` : '')));
+      li.append(el('span', 'held ' + ago(now - (ts(l.granted_at) || now)))); list.append(li);
+    }
+    for (const q of (r.queue || [])) {
+      const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${q.holder || q.service_id || q.agent_id || 'unknown'}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}${q.exclusive ? ' · exclusive' : q.memory_mb ? ` · ${gb(q.memory_mb)} GB` : ''}`, 'warn'));
+      li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);
+    }
+    for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + (x.owner || 'unknown'), 'ok')); li.append(el('span', 'running')); list.append(li); }
+    if (!list.childElementCount) list.append(el('li', 'idle'));
+    card.append(list);
+    card.append(el('div', 'sampled ' + ago(now - ts(r.last_stats)) + ' ago', 'row'));
+    return card;
+  }));
+}
+
+function laneWhen(l) {
+  const m = l.measurements || [];
+  return Math.max(ts(l.scored_at) || 0, l.observed || 0, ...m.map(x => ts(x.finished_at) || 0));
+}
+function renderEvals() {
+  if (!evals) return;
+  const now = Date.now() / 1000, box = $('evals');
+  const lanes = (evals.lanes || []).filter(l => !l.planned && !l.parked)
+    .sort((a, b) => ((b.executions || []).length - (a.executions || []).length) || (laneWhen(b) - laneWhen(a)));
+  box.replaceChildren(...lanes.map(l => {
+    const card = el('div', null, 'card'), h = el('h3', l.label); h.append(el('small', l.host || '')); card.append(h);
+    const active = (l.executions || []).length;
+    if (active) card.append(el('span', `${active} running now`, 'pill run'));
+    if (l.scores) {
+      const pass = Object.values(l.scores).filter(Boolean).length, done = Object.keys(l.scores).length;
+      card.append(row('Score', `${pass} / ${l.total || done}`, 'big'));
+      if (done < (l.total || done)) card.append(row('Cases scored', `${done} of ${l.total}`));
+    } else if (l.measurements) {
+      const list = el('ul');
+      for (const m of l.measurements.slice(0, 6)) {
+        const li = el('li'); li.append(el('span', `${m.arm}`));
+        li.append(el('span', `${m.correct_rows ?? '?'}/96 · ${m.input_tokens ? Math.round(m.input_tokens / 1000) + 'K tok' : ''}`)); list.append(li);
+      }
+      card.append(list);
+    } else if (l.result) {
+      card.append(row('Result', l.result.classification || 'recorded'));
+    }
+    const when = laneWhen(l);
+    if (when) card.append(el('div', 'last result ' + ago(now - when) + ' ago', 'row'));
+    return card;
+  }));
+}
+
+function render() {
+  if (!state) return;
+  $('status').textContent = 'updated ' + new Date(state.now * 1000).toLocaleTimeString();
+  renderDevices(); renderEvals();
+}
+async function loadEvals() {
+  try { const r = await fetch('/api/evals', {cache: 'no-store'}); if (r.ok) { evals = await r.json(); renderEvals(); } } catch {}
+}
+async function connect() {
+  const r = await fetch('/api/state', {cache: 'no-store'});
+  if (r.status === 401) { $('login').hidden = false; $('wall').hidden = true; return; }
+  $('login').hidden = true; $('wall').hidden = false;
+  state = await r.json(); render(); loadEvals();
+  stream?.close(); stream = new EventSource('/api/stream');
+  stream.addEventListener('state', e => { state = JSON.parse(e.data); render(); });
+  stream.onerror = () => { $('status').textContent = 'stream reconnecting…'; };
+}
+$('login').addEventListener('submit', async e => {
+  e.preventDefault();
+  const r = await fetch('/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: $('key').value})});
+  if (r.ok) { $('key').value = ''; connect(); } else $('login-error').textContent = ' Key not accepted';
+});
+setInterval(loadEvals, 30000);
+connect();

@@ -911,7 +911,9 @@ class Handler(BaseHTTPRequestHandler):
         files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app-v2.js', 'text/javascript'),
                  '/app-v2.js': ('app-v2.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         files.update({'/evals': ('evals.html', 'text/html; charset=utf-8'),
-                      '/evals.js': ('evals.js', 'text/javascript')})
+                      '/evals.js': ('evals.js', 'text/javascript'),
+                      '/wall': ('wall.html', 'text/html; charset=utf-8'),
+                      '/wall.js': ('wall.js', 'text/javascript')})
         if self.path not in files:
             return self.send(404, {})
         name, kind = files[self.path]
