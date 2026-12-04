@@ -20,7 +20,7 @@ function row(label, value, cls) { const r = el('div', null, 'row'); r.append(el(
 function executionsFor(resource) {
   const queues = Object.values(state?.current?.queues || {}).filter(q => q.queue_kind !== 'image');
   const out = [];
-  for (const q of queues) for (const [id, x] of (q.executions || [])) if (x.resource_id === resource && ['running', 'queued', 'uncertain'].includes(x.state)) out.push(x);
+  for (const q of queues) for (const x of Object.values(q.executions || {})) if (x.resource_id === resource && ['running', 'queued', 'uncertain'].includes(x.state)) out.push(x);
   return out;
 }
 function hostFor(resource) {
