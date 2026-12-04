@@ -23,6 +23,19 @@ rows count as reserved, and queue summaries are deduplicated by exact lease ID.
 Unknown statuses are shown separately. Lost registry coverage retains prior rows
 labelled as historical observations; it does not report current zero capacity debt.
 
+In the event feed a lease is one row, built from its own registry events. It
+opens at `lease.granted`, or at `lease.queued` while it waits. Renewals fold in
+as a count and the time of the last one. It closes at `lease.released`,
+`expired`, `cancelled` or `settled`, with how long it was held. A
+`lease.rolled_over` carries the row on to the replacement lease through
+`previous_id`. Archives written before `previous_id` was kept can't be linked,
+so each of those rollovers starts its own row. A row with no end event says "no
+end observed"; it doesn't guess a release. The row names the lease's service,
+or its holder when it named none. The individual events are retained, and
+"Include each lease event" shows them. The resource poll's "reservation
+observed" and "no longer in active snapshot" rows are capacity ticks. On
+startup the lease rows are built once from `plane-events.jsonl`, resumably.
+
 Image jobs have their own connected store view, separate from inference counts.
 It distinguishes queued/admitting/running/publishing jobs, store debt, unresolved
 admission, publication reconciliation and pending delivery. Ten batch members can
