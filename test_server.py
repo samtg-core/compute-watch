@@ -109,6 +109,23 @@ class Tests(unittest.TestCase):
         self.assertNotIn('residency',s.snapshot()['events'][0]['title'])
         self.assertEqual(s.CURRENT['resources']['host/gpu']['leases'][0]['service_id'],'host/unity-service')
 
+    def test_poll_rows_are_capacity_ticks_and_a_previous_id_is_kept(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            lease={'id':'L1','service_id':'host/model-service','memory_mb':100,
+                   'granted_at':1,'status':'active'}
+            s.resource_row({'id':'host/gpu','leases':[lease],'queue':[],'unsettled':[],'last_stats':1})
+            s.resource_row({'id':'host/gpu','leases':[],'queue':[],'unsettled':[],'last_stats':2})
+            kinds=[r['kind'] for r in s.HISTORY_DB.execute('SELECT kind FROM history ORDER BY kind')]
+            self.assertEqual(kinds,['resource.absent','resource.observed'])
+            self.assertEqual(s.history_result({'start':['0']})['events'],[])
+            self.assertEqual(len(s.history_result({'start':['0'],'capacity':['1']})['events']),2)
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
+        meta=s.plane_metadata('lease.rolled_over',{'data':{'lease_id':'L2','previous_id':'L1',
+            'service_id':'host/model-service'}})
+        self.assertEqual(meta['metadata']['previous_id'],'L1')
+
     def test_registry_mixed_lease_list_deduplicates_waiter_without_reservation_event(self):
         s.resource_row({'id':'host/gpu', 'leases':[
             {'id':'text','status':'active','service_id':'host/model-service','memory_mb':17},

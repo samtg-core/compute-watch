@@ -7,7 +7,7 @@ import time
 
 IDENTIFIERS = ('service_id', 'resource_id', 'lease_id', 'job_id', 'execution_id',
                'grant_id', 'requester_id', 'work_session_id', 'state', 'event_type',
-               'output_file_id', 'batch_id')
+               'output_file_id', 'batch_id', 'previous_id', 'holder')
 
 
 def dimensions(value):
@@ -39,6 +39,11 @@ def connect(path):
         CREATE INDEX IF NOT EXISTS history_resource ON history(json_extract(metadata,'$.resource_id'),at DESC);
         CREATE TABLE IF NOT EXISTS imports (
             path TEXT PRIMARY KEY, device INTEGER, inode INTEGER, offset INTEGER);
+        CREATE TABLE IF NOT EXISTS lease_chain (lease_id TEXT PRIMARY KEY, block TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS lease_events (
+            id TEXT PRIMARY KEY, block TEXT NOT NULL, kind TEXT, at REAL, lease_id TEXT,
+            service_id TEXT, resource_id TEXT, memory_mb REAL, holder TEXT);
+        CREATE INDEX IF NOT EXISTS lease_events_block ON lease_events(block, at);
     ''')
     return db
 
@@ -49,6 +54,132 @@ def put(db, row):
         row['id'], row['lane'], row['at'], row['title'], row['detail'], row.get('ref'),
         row.get('thread_id'), row.get('actor'), meta.get('service_id'),
         row.get('kind', 'event'), json.dumps(meta)))
+    if row.get('kind') in LEASE_KINDS:
+        fold_lease(db, row['id'], row['kind'], row['at'], meta)
+
+
+# A lease reads as one row in the feed: opened by its grant, renewals folded in,
+# closed by its own release, expiry or cancellation. The row is rebuilt from the
+# lease's own registry events, never from polls or timers. A rollover carries the
+# row on to the replacement lease (`previous_id`). The individual events are
+# retained and shown on request.
+LEASE_KINDS = ('lease.queued', 'lease.granted', 'lease.renewed', 'lease.rolled_over',
+               'lease.released', 'lease.cancelled', 'lease.settled', 'lease.expired',
+               'lease.wait_expired')
+LEASE_ENDS = {'lease.released': 'released', 'lease.cancelled': 'cancelled',
+              'lease.settled': 'settled', 'lease.expired': 'expired',
+              'lease.wait_expired': 'wait expired'}
+
+
+def span(seconds):
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f'{seconds}s'
+    if seconds < 3600:
+        return f'{seconds // 60}m'
+    return f'{seconds // 3600}h{seconds % 3600 // 60:02d}m'
+
+
+def fold_lease(db, event_id, kind, at, meta):
+    lease = meta.get('lease_id')
+    if not lease:
+        return  # an old event without its lease ID stays an individual row
+    found = db.execute('SELECT block FROM lease_chain WHERE lease_id=?', (lease,)).fetchone()
+    if found:
+        block = found[0]
+    else:
+        previous = meta.get('previous_id') if kind == 'lease.rolled_over' else None
+        prior = previous and db.execute('SELECT block FROM lease_chain WHERE lease_id=?',
+                                        (previous,)).fetchone()
+        block = prior[0] if prior else 'lease:' + lease
+        # The startup archive fold and live writes use separate connections:
+        # whichever records the lease first decides its row.
+        db.execute('INSERT OR IGNORE INTO lease_chain VALUES(?,?)', (lease, block))
+        block = db.execute('SELECT block FROM lease_chain WHERE lease_id=?', (lease,)).fetchone()[0]
+    db.execute('INSERT OR REPLACE INTO lease_events VALUES(?,?,?,?,?,?,?,?,?)', (
+        event_id, block, kind, at, lease, meta.get('service_id'), meta.get('resource_id'),
+        meta.get('memory_mb'), meta.get('holder')))
+    put_lease_block(db, block)
+
+
+def put_lease_block(db, block):
+    events = db.execute('SELECT * FROM lease_events WHERE block=? ORDER BY at, id',
+                        (block,)).fetchall()
+    first = lambda key: next((e[key] for e in events if e[key] is not None), None)
+    last = lambda key: next((e[key] for e in reversed(events) if e[key] is not None), None)
+    times = lambda *kinds: [e['at'] for e in events if e['kind'] in kinds]
+    service, resource, memory = first('service_id'), first('resource_id'), last('memory_mb')
+    holder = first('holder')
+    queued, granted = times('lease.queued'), times('lease.granted')
+    opened = (granted or times('lease.rolled_over') or [None])[0]
+    renewals, rollovers = times('lease.renewed'), times('lease.rolled_over')
+    current = events[-1]['lease_id']
+    end = None
+    for e in events:  # the latest state-changing event decides
+        if e['kind'] in LEASE_ENDS:
+            end = e
+        elif e['kind'] in ('lease.granted', 'lease.rolled_over', 'lease.queued'):
+            end = None
+    if opened is None:
+        title = 'lease queued' + (' → ' + LEASE_ENDS[end['kind']] if end else '')
+    else:
+        title = 'lease granted' + (' → ' + LEASE_ENDS[end['kind']] if end else '')
+    detail = [current, resource, f'{memory:g} MB' if memory is not None else None]
+    if queued and granted and granted[0] >= queued[0]:
+        detail.append('waited ' + span(granted[0] - queued[0]))
+    if opened is not None and not granted:
+        detail.append('continued from an earlier lease')
+    if renewals:
+        detail.append(f'renewed ×{len(renewals)}' +
+                      (f', last {span(renewals[-1] - opened)} after grant' if opened else ''))
+    if len(rollovers) > (0 if granted else 1):
+        detail.append(f'rolled over ×{len(rollovers) - (0 if granted else 1)}')
+    if end and opened is not None:
+        detail.append('held ' + span(end['at'] - opened))
+    elif opened is not None:
+        detail.append('no end observed')
+    detail.append('reserved capacity, not proof of execution')
+    db.execute('INSERT OR REPLACE INTO history VALUES(?,?,?,?,?,?,?,?,?,?,?)', (
+        block, 'model', opened if opened is not None else events[0]['at'],
+        (service or holder or 'Unattributed service') + ' · ' + title,
+        ' · '.join(str(x) for x in detail if x), None, None, None, service, 'lease',
+        json.dumps(dimensions({'lease_id': current, 'resource_id': resource, 'service_id': service,
+                               'holder': holder,
+                               'memory_mb': memory, 'event_type': 'lease',
+                               'state': LEASE_ENDS[end['kind']] if end else
+                                        'granted' if opened is not None else 'queued'}))))
+
+
+def fold_lease_archive(db, path, on_batch=None):
+    """Fold lease events already imported before lease rows existed. Resumable;
+    folding is idempotent by event ID, so overlap with live writes is harmless."""
+    if not path.exists():
+        return
+    marker = 'lease-fold:' + str(path)
+    stat = path.stat()
+    old = db.execute('SELECT * FROM imports WHERE path=?', (marker,)).fetchone()
+    offset = old['offset'] if old and (old['device'], old['inode']) == (stat.st_dev, stat.st_ino) else 0
+    with path.open('rb') as stream:
+        stream.seek(offset)
+        pending = 0
+        while stream.tell() < stat.st_size:
+            raw = stream.readline()
+            if not raw.endswith(b'\n'):
+                break
+            if b'"lease.' in raw:
+                row = archived(json.loads(raw))
+                if row and row['kind'] in LEASE_KINDS:
+                    fold_lease(db, row['id'], row['kind'], row['at'], dimensions(row['metadata']))
+                    pending += 1
+            offset = stream.tell()
+            if pending >= 1000:
+                db.execute('INSERT OR REPLACE INTO imports VALUES(?,?,?,?)',
+                           (marker, stat.st_dev, stat.st_ino, offset))
+                db.commit(); pending = 0
+                if on_batch:
+                    on_batch()
+    db.execute('INSERT OR REPLACE INTO imports VALUES(?,?,?,?)', (marker, stat.st_dev, stat.st_ino, offset))
+    db.commit()
 
 
 def archived(row):
@@ -77,7 +208,7 @@ def archived(row):
     if kind == 'plane_event':
         typ = row['event_type']; lease = typ.startswith('lease.')
         meta = dimensions({**row.get('metadata', {}), 'event_type': typ})
-        service = meta.get('service_id') or 'Unattributed service'
+        service = meta.get('service_id') or meta.get('holder') or 'Unattributed service'
         return dict(id='plane:registry/'+str(row['cursor']), lane='model' if lease else 'plane',
                     at=row.get('source_at') or row['observed_at'],
                     title=f'{service} · {typ}' if lease else row.get('title') or
@@ -140,14 +271,16 @@ def indexed_values(db, column):
     """)]
 
 
-# Capacity ticks: the queue's per-poll capacity rows and the registry's
-# resource.stats samples. Retained, and behind the views; hidden from the feed
+# Capacity ticks: the queue's per-poll capacity rows, the registry's
+# resource.stats samples, and the resource poll's reservation observed / absent
+# rows (each lease's own events carry its grant and release). Retained, and behind the views; hidden from the feed
 # unless asked for.
-CAPACITY_KINDS = ('capacity', 'resource.stats')
+CAPACITY_KINDS = ('capacity', 'resource.stats', 'resource.observed', 'resource.absent')
 
 
 def query(db, *, start=0, end=None, limit=300, before=None, service=None,
-          actor=None, thread=None, resource=None, capacity=False, heartbeats=False, archive_count=True, match_counts=True):
+          actor=None, thread=None, resource=None, capacity=False, heartbeats=False, lease_events=False,
+          archive_count=True, match_counts=True):
     end = time.time() if end is None else end
     if not all(type(x) in (int, float) and math.isfinite(x) for x in (start, end)) or start > end:
         raise ValueError('Invalid time range')
@@ -163,6 +296,11 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
         values.extend(CAPACITY_KINDS)
     if not heartbeats:
         clauses.append("kind!='health.reported'")
+    if not lease_events:
+        # Only events folded into a lease row; one without its lease ID stays.
+        clauses.append("NOT (kind IN (%s) AND json_extract(metadata,'$.lease_id') IS NOT NULL)"
+                       % ','.join('?' * len(LEASE_KINDS)))
+        values.extend(LEASE_KINDS)
     for column, value in (('service_id', service), ('actor', actor)):
         if value:
             clauses.append(column+'=?'); values.append(value)
