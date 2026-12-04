@@ -140,6 +140,12 @@ def indexed_values(db, column):
     """)]
 
 
+# Capacity ticks: the queue's per-poll capacity rows and the registry's
+# resource.stats samples. Retained, and behind the views; hidden from the feed
+# unless asked for.
+CAPACITY_KINDS = ('capacity', 'resource.stats')
+
+
 def query(db, *, start=0, end=None, limit=300, before=None, service=None,
           actor=None, thread=None, resource=None, capacity=False, heartbeats=False, archive_count=True, match_counts=True):
     end = time.time() if end is None else end
@@ -153,7 +159,8 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
         raise ValueError('Invalid history cursor')
     clauses = ['at>=?', 'at<=?']; values = [start, end]
     if not capacity:
-        clauses.append("kind!='capacity'")
+        clauses.append('kind NOT IN (%s)' % ','.join('?' * len(CAPACITY_KINDS)))
+        values.extend(CAPACITY_KINDS)
     if not heartbeats:
         clauses.append("kind!='health.reported'")
     for column, value in (('service_id', service), ('actor', actor)):

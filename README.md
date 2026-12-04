@@ -35,6 +35,11 @@ Agent observations are collapsed by default and ordered by last activity. They
 remain unjoined to compute unless a source supplies an explicit resource identity.
 Selecting a resource does not guess an agent association from its name or seat.
 
+Capacity ticks are hidden from the event feed by default: the queue's
+per-poll capacity rows and the registry's `resource.stats` samples. They are
+retained in history and stay the data behind the pools and claims views; the
+include control shows them in the feed.
+
 Routine service heartbeats are hidden by default for all hosts. The include
 control reveals retained health reports, labelled as health rather than compute
 measurements or job completion. Filtering changes the view, not publication or

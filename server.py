@@ -75,7 +75,7 @@ def event(lane, key, when, title, detail, ref=None, *, thread=None, actor=None,
                 at=stamp(when) or time.time(), title=title, detail=detail, ref=ref,
                 thread_id=thread, actor=actor, metadata=metadata or {}, kind=kind))
             HISTORY_DB.commit()
-            if kind != 'capacity':
+            if kind not in history_store.CAPACITY_KINDS:
                 HISTORY_REVISION += 1
     with LOCK:
         inserted=DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',

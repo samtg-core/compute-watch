@@ -1,5 +1,11 @@
 # Compute watch changes
 
+## 2026-12-04
+
+- Hide registry `resource.stats` samples from the event feed with the other
+  capacity ticks. They are retained, the include control shows them, and they no
+  longer trigger a history refresh.
+
 ## 2026-11-29
 
 - Label queued duration and running duration separately on the eval page.

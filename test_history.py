@@ -26,6 +26,16 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['coverage']['indexed_events'],4101)
         self.assertTrue(h.query(self.db,end=5000,capacity=True)['more'])
 
+    def test_registry_resource_stats_are_capacity_ticks_retained_behind_the_feed(self):
+        self.put('lease','model',at=1,kind='lease.granted',resource_id='obelisk/gpu-0')
+        for i in range(5):self.put('stats'+str(i),'plane',at=i+2,kind='resource.stats',resource_id='obelisk/gpu-0')
+        result=h.query(self.db,end=10)
+        self.assertEqual([x['id'] for x in result['events']],['lease'])
+        self.assertEqual(result['counts'],{'model':1})
+        self.assertEqual(result['coverage']['indexed_events'],6)
+        self.assertEqual(len(h.query(self.db,end=10,capacity=True)['events']),6)
+        self.assertEqual(len(h.query(self.db,end=10,resource='obelisk/gpu-0',capacity=True)['events']),6)
+
     def test_pagination_same_timestamp_has_no_loss_or_duplicates(self):
         for name in ('a','b','c'):self.put(name)
         first=h.query(self.db,end=2,limit=2)
