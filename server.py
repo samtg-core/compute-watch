@@ -1,6 +1,7 @@
 """Read-only patchwork viewer. No inference, dispatch, receipts or remediation."""
 import datetime as dt
 import atexit
+import base64
 import hashlib
 import hmac
 import json
@@ -14,6 +15,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import zlib
 import sys
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -195,7 +197,8 @@ def rail_events(setting):
             with LOCK:
                 cursors={r[0]:json.loads(r[1]) for r in DB.execute(
                     'SELECT file,value FROM rail_cursors WHERE seat=?',(seat,))}
-            args=['python3','-u','-c',code,'--all','--cursors-json',json.dumps(cursors)]
+            packed=base64.b64encode(zlib.compress(json.dumps(cursors,separators=(',',':')).encode(),9)).decode()
+            args=['python3','-u','-c',code,'--all','--cursors-zb64',packed]
             if not cursors:args.append('--baseline-existing')
             target=setting['route']
             args=[*setting.get('command_prefix',[]),*args]
