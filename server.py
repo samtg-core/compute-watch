@@ -614,7 +614,7 @@ def agents():
 def resource_row(row):
     safe = {k: row.get(k) for k in ('id','device_id','type','model','specs','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
     for name in ('leases','queue','unsettled'):
-        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb',
+        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb','exclusive','priority',
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
@@ -653,7 +653,7 @@ def resource_row(row):
         if ident not in old_ids:
             event('model', ident, lease['granted_at'],
                   (lease.get('service_id') or 'Unattributed service')+' · reservation observed',
-                  f'{ident} · {lease["memory_mb"]} MB reserved · not an inference admission or proof of execution',
+                  f'{ident} · {"whole device" if lease.get("exclusive") else str(lease["memory_mb"])+" MB"} reserved · not an inference admission or proof of execution',
                   kind='resource.observed', metadata={**lease,'lease_id':ident,'resource_id':row.get('id')})
     for ident in old_ids.keys()-new_ids.keys():
         event('model', f'{ident}/absent/{int(time.time())}', time.time(), 'Lease no longer in active snapshot',

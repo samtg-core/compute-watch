@@ -15,6 +15,9 @@ function ago(seconds) {
 }
 function ts(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? null : t / 1000; }
 function gb(mb) { return mb == null ? '?' : (mb / 1024).toFixed(1); }
+function who(l) { return l.service_id || l.agent_id || 'unknown'; }
+// An exclusive lease carries no memory_mb: it reserves the whole device. A sized lease with no size is unknown, never zero.
+function size(l) { return l.exclusive ? 'whole device' : l.memory_mb != null ? `${gb(l.memory_mb)} GB` : 'size unknown'; }
 function row(label, value, cls) { const r = el('div', null, 'row'); r.append(el('span', label)); r.append(el('b', value, cls)); return r; }
 
 function executionsFor(resource) {
@@ -51,14 +54,19 @@ function renderDevices() {
     const leases = (r.leases || []).filter(l => l.status === 'active');
     const list = el('ul');
     for (const l of leases) {
-      const li = el('li'); li.append(el('span', (l.holder || l.service_id || l.agent_id || 'unknown') + (l.exclusive ? ' · exclusive' : l.memory_mb ? ` · ${gb(l.memory_mb)} GB` : '')));
+      const li = el('li'); li.append(el('span', `${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));
       li.append(el('span', 'held ' + ago(now - (ts(l.granted_at) || now)))); list.append(li);
     }
     for (const q of (r.queue || [])) {
-      const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${q.holder || q.service_id || q.agent_id || 'unknown'}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}${q.exclusive ? ' · exclusive' : q.memory_mb ? ` · ${gb(q.memory_mb)} GB` : ''}`, 'warn'));
+      const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${who(q)} · ${size(q)}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}`, 'warn'));
       li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);
     }
     for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + (x.owner || 'unknown'), 'ok')); li.append(el('span', 'running')); list.append(li); }
+    if (queued.length) {
+      const counts = {}; for (const x of queued) counts[x.owner || 'unknown'] = (counts[x.owner || 'unknown'] || 0) + 1;
+      const li = el('li'); li.append(el('span', 'calls waiting: ' + Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', '), 'warn'));
+      li.append(el('span', `${queued.length}`)); list.append(li);
+    }
     if (!list.childElementCount) list.append(el('li', 'idle'));
     card.append(list);
     card.append(el('div', 'sampled ' + ago(now - ts(r.last_stats)) + ' ago', 'row'));

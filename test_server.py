@@ -110,6 +110,16 @@ class Tests(unittest.TestCase):
         self.assertTrue(any(e['title']=='host/image-service · reservation observed'
                             for e in s.snapshot()['events']))
 
+    def test_exclusive_and_priority_reach_the_viewer(self):
+        s.resource_row({'id':'host/gpu','leases':[
+            {'id':'whole','status':'active','agent_id':'user:2','memory_mb':None,'exclusive':1,'priority':'normal'},
+            {'id':'next','status':'queued','service_id':'host/model-service','memory_mb':None,'exclusive':1,'priority':'low'}],
+            'queue':[]})
+        row=s.CURRENT['resources']['host/gpu']
+        self.assertEqual((row['leases'][0]['exclusive'],row['leases'][0]['priority']),(1,'normal'))
+        self.assertEqual((row['queue'][0]['exclusive'],row['queue'][0]['priority']),(1,'low'))
+        self.assertTrue(any('whole device reserved' in e['detail'] for e in s.snapshot()['events']))
+
     def test_unknown_status_and_unsettled_pointer_never_become_active(self):
         s.resource_row({'id':'host/gpu','leases':[
             {'id':'unknown','memory_mb':7}, {'id':'held','status':'expired','memory_mb':36}],
