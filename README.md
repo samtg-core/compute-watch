@@ -171,7 +171,7 @@ coverage. Prompts, tool contents, comment bodies and credentials are excluded.
 
 Core checks:
 
-    python3 -m unittest test_history test_server test_readers test_image_store test_image_server -q
+    python3 -m unittest test_history test_server test_readers test_image_store test_image_server test_changelog_fragments -q
     node test_app.js
 
 The synthetic loopback preview is diagnostics/preview-dashboard.py. It starts no
@@ -186,7 +186,8 @@ agents, services and claims are unaffected. Verify /health, authenticated
 Reload the browser for updated scripts. Live state refreshes the current cards independently of retained history. The live history view coalesces refreshes and keeps manually loaded pages in place.
 
 Keep code/readers/tests/config example/docs committed and pushed together when
-they change. Update CHANGELOG.md and configuration docs with behaviour changes.
+they change. Record a behaviour change as its own file under `changes/` (see
+`changes/README.md`), not in CHANGELOG.md, and update the configuration docs.
 Private state/, databases, logs and credentials stay ignored. Git publication
 uses repository-scoped ephemeral tokens from the Samcloud GitHub broker; no
 credential is stored in the remote URL or checkout.
