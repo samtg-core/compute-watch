@@ -65,6 +65,22 @@ class Tests(unittest.TestCase):
         finally:
             s.HISTORY_DB.close();s.HISTORY_DB=None
 
+    def test_resource_stats_do_not_refresh_the_feed_but_are_retained(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            before=s.HISTORY_REVISION
+            s.event('plane','registry/1',1,'resource.stats · stats','Registry publication',
+                    kind='resource.stats',event_id='plane:registry/1')
+            self.assertEqual(s.HISTORY_REVISION,before)
+            s.event('model','registry/2',1,'svc · lease.granted','lease1',
+                    kind='lease.granted',event_id='plane:registry/2')
+            self.assertEqual(s.HISTORY_REVISION,before+1)
+            query={'start':['0'],'end':['2']}
+            self.assertEqual([e['id'] for e in s.history_result(query)['events']],['plane:registry/2'])
+            self.assertEqual(len(s.history_result(dict(query,capacity=['1']))['events']),2)
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
+
     def test_doc_creator_and_missing_thread_are_not_guessed(self):
         meta=s.plane_metadata('doc.created',{'target':'doc:417','data':{'source':'hermes-creative'}})
         self.assertEqual(meta['title'],'hermes-creative · doc 417 · created')
@@ -92,6 +108,23 @@ class Tests(unittest.TestCase):
         self.assertIn('unity-service',s.snapshot()['events'][0]['title'])
         self.assertNotIn('residency',s.snapshot()['events'][0]['title'])
         self.assertEqual(s.CURRENT['resources']['host/gpu']['leases'][0]['service_id'],'host/unity-service')
+
+    def test_poll_rows_are_capacity_ticks_and_a_previous_id_is_kept(self):
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        try:
+            lease={'id':'L1','service_id':'host/model-service','memory_mb':100,
+                   'granted_at':1,'status':'active'}
+            s.resource_row({'id':'host/gpu','leases':[lease],'queue':[],'unsettled':[],'last_stats':1})
+            s.resource_row({'id':'host/gpu','leases':[],'queue':[],'unsettled':[],'last_stats':2})
+            kinds=[r['kind'] for r in s.HISTORY_DB.execute('SELECT kind FROM history ORDER BY kind')]
+            self.assertEqual(kinds,['resource.absent','resource.observed'])
+            self.assertEqual(s.history_result({'start':['0']})['events'],[])
+            self.assertEqual(len(s.history_result({'start':['0'],'capacity':['1']})['events']),2)
+        finally:
+            s.HISTORY_DB.close();s.HISTORY_DB=None
+        meta=s.plane_metadata('lease.rolled_over',{'data':{'lease_id':'L2','previous_id':'L1',
+            'service_id':'host/model-service'}})
+        self.assertEqual(meta['metadata']['previous_id'],'L1')
 
     def test_registry_mixed_lease_list_deduplicates_waiter_without_reservation_event(self):
         s.resource_row({'id':'host/gpu', 'leases':[

@@ -1,5 +1,17 @@
 # Compute watch changes
 
+## 2026-12-04
+
+- Hide registry `resource.stats` samples from the event feed with the other
+  capacity ticks. They are retained, the include control shows them, and they no
+  longer trigger a history refresh.
+- Show each lease as one row in the event feed: granted, renewals folded in,
+  then its end and how long it was held, driven by the lease's own events only.
+  A rollover continues its predecessor's row. Individual lease events and the
+  resource poll's reservation rows leave the feed by default and are retained.
+- Keep `previous_id` and `holder` from registry lease events; name a lease by
+  its holder when it names no service.
+
 ## 2026-11-29
 
 - Label queued duration and running duration separately on the eval page.

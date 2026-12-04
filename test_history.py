@@ -26,6 +26,119 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['coverage']['indexed_events'],4101)
         self.assertTrue(h.query(self.db,end=5000,capacity=True)['more'])
 
+    def test_registry_resource_stats_are_capacity_ticks_retained_behind_the_feed(self):
+        self.put('lease','model',at=1,kind='lease.granted',resource_id='obelisk/gpu-0')
+        for i in range(5):self.put('stats'+str(i),'plane',at=i+2,kind='resource.stats',resource_id='obelisk/gpu-0')
+        result=h.query(self.db,end=10)
+        self.assertEqual([x['id'] for x in result['events']],['lease'])
+        self.assertEqual(result['counts'],{'model':1})
+        self.assertEqual(result['coverage']['indexed_events'],6)
+        self.assertEqual(len(h.query(self.db,end=10,capacity=True)['events']),6)
+        self.assertEqual(len(h.query(self.db,end=10,resource='obelisk/gpu-0',capacity=True)['events']),6)
+
+    def lease(self,cursor,kind,at,**meta):
+        self.put('plane:registry/'+str(cursor),'model',at=at,kind=kind,**meta)
+
+    def test_a_lease_reads_as_one_row_from_grant_through_renewals_to_release(self):
+        self.lease(1,'lease.granted',100,lease_id='L1',service_id='obelisk/model-service',
+                   resource_id='obelisk/gpu-0',memory_mb=8000)
+        for i in range(3):self.lease(2+i,'lease.renewed',700+600*i,lease_id='L1',resource_id='obelisk/gpu-0')
+        self.lease(5,'lease.released',2000,lease_id='L1',resource_id='obelisk/gpu-0')
+        events=h.query(self.db,end=3000)['events']
+        self.assertEqual([e['id'] for e in events],['lease:L1'])
+        row=events[0]
+        self.assertEqual(row['kind'],'lease')
+        self.assertEqual(row['at'],100)
+        self.assertEqual(row['title'],'obelisk/model-service · lease granted → released')
+        self.assertEqual(row['service_id'],'obelisk/model-service')
+        self.assertIn('renewed ×3, last 30m after grant',row['detail'])
+        self.assertIn('held 31m',row['detail'])
+        self.assertIn('8000 MB',row['detail'])
+        self.assertEqual(row['metadata']['state'],'released')
+        self.assertEqual(len(h.query(self.db,end=3000,lease_events=True)['events']),6)
+        self.assertEqual([e['id'] for e in h.query(self.db,end=3000,service='obelisk/model-service')['events']],['lease:L1'])
+        self.assertEqual([e['id'] for e in h.query(self.db,end=3000,resource='obelisk/gpu-0')['events']],['lease:L1'])
+
+    def test_a_lease_with_no_service_is_named_by_its_holder(self):
+        self.lease(1,'lease.granted',100,lease_id='L1',holder='wafer-producer')
+        self.lease(2,'lease.released',200,lease_id='L1',holder='wafer-producer')
+        row=h.query(self.db,end=500)['events'][0]
+        self.assertEqual(row['title'],'wafer-producer · lease granted → released')
+        self.assertIsNone(row['service_id'])
+        self.lease(3,'lease.granted',300,lease_id='L2')
+        self.assertEqual(h.query(self.db,end=500)['events'][0]['title'],'Unattributed service · lease granted')
+
+    def test_replayed_events_do_not_double_count(self):
+        self.lease(1,'lease.granted',100,lease_id='L1',service_id='svc')
+        for _ in range(3):self.lease(2,'lease.renewed',400,lease_id='L1')
+        self.assertIn('renewed ×1,',h.query(self.db,end=500)['events'][0]['detail'])
+
+    def test_an_open_lease_claims_no_end(self):
+        self.lease(1,'lease.granted',100,lease_id='L1',service_id='svc')
+        row=h.query(self.db,end=500)['events'][0]
+        self.assertEqual(row['title'],'svc · lease granted')
+        self.assertIn('no end observed',row['detail'])
+        self.assertEqual(row['metadata']['state'],'granted')
+
+    def test_a_rollover_continues_its_predecessor_row(self):
+        self.lease(1,'lease.granted',100,lease_id='L1',service_id='svc',memory_mb=800)
+        self.lease(2,'lease.rolled_over',500,lease_id='L2',previous_id='L1',service_id='svc',memory_mb=800)
+        self.lease(3,'lease.renewed',800,lease_id='L2')
+        self.lease(4,'lease.released',1000,lease_id='L2')
+        events=h.query(self.db,end=2000)['events']
+        self.assertEqual([e['id'] for e in events],['lease:L1'])
+        self.assertIn('rolled over ×1',events[0]['detail'])
+        self.assertIn('held 15m',events[0]['detail'])
+        self.assertEqual(events[0]['metadata']['lease_id'],'L2')
+        self.assertTrue(events[0]['detail'].startswith('L2'))
+
+    def test_a_rollover_with_no_known_predecessor_opens_its_own_row(self):
+        self.lease(1,'lease.rolled_over',500,lease_id='L2',service_id='svc')
+        row=h.query(self.db,end=2000)['events'][0]
+        self.assertEqual((row['id'],row['title']),('lease:L2','svc · lease granted'))
+        self.assertIn('continued from an earlier lease',row['detail'])
+        self.assertNotIn('rolled over',row['detail'])
+
+    def test_a_waiter_cancelled_before_grant_was_never_held(self):
+        self.lease(1,'lease.queued',100,lease_id='L1',service_id='svc')
+        self.lease(2,'lease.cancelled',160,lease_id='L1')
+        row=h.query(self.db,end=2000)['events'][0]
+        self.assertEqual(row['title'],'svc · lease queued → cancelled')
+        self.assertNotIn('held',row['detail'])
+        self.lease(3,'lease.queued',200,lease_id='L3',service_id='svc')
+        self.lease(4,'lease.granted',290,lease_id='L3',service_id='svc')
+        row=h.query(self.db,end=2000)['events'][0]
+        self.assertEqual((row['id'],row['at']),('lease:L3',290))
+        self.assertIn('waited 1m',row['detail'])
+
+    def test_lease_rows_built_from_an_archive_imported_before_they_existed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'plane-events.jsonl'
+            lines=[{'kind':'plane_event','cursor':1,'event_type':'lease.granted','source_at':100,'observed_at':100,
+                    'metadata':{'lease_id':'L1','service_id':'svc','resource_id':'r/gpu'}},
+                   {'kind':'plane_event','cursor':2,'event_type':'ticket.commented','observed_at':150,'metadata':{}},
+                   {'kind':'plane_event','cursor':3,'event_type':'lease.renewed','source_at':700,'observed_at':700,
+                    'metadata':{'lease_id':'L1','resource_id':'r/gpu'}}]
+            path.write_text(''.join(json.dumps(x)+'\n' for x in lines))
+            for x in lines:  # imported once, by the old version
+                self.db.execute('INSERT INTO history VALUES(?,?,?,?,?,?,?,?,?,?,?)',(
+                    'plane:registry/'+str(x['cursor']),'model',x['observed_at'],'t','d',None,None,None,None,
+                    x['event_type'],json.dumps(x['metadata'])))
+            h.fold_lease_archive(self.db,path)
+            h.fold_lease_archive(self.db,path)
+            with path.open('a') as out:
+                out.write(json.dumps({'kind':'plane_event','cursor':4,'event_type':'lease.released',
+                    'source_at':900,'observed_at':900,'metadata':{'lease_id':'L1'}})+'\n')
+            h.fold_lease_archive(self.db,path)
+        events=h.query(self.db,end=1000)['events']
+        self.assertEqual([e['id'] for e in events],['plane:registry/2','lease:L1'])
+        self.assertEqual(events[1]['title'],'svc · lease granted → released')
+        self.assertIn('renewed ×1,',events[1]['detail'])
+
+    def test_legacy_lease_event_without_its_id_is_not_hidden(self):
+        self.lease(1,'lease.renewed',100,resource_id='r/gpu')
+        self.assertEqual([e['id'] for e in h.query(self.db,end=200)['events']],['plane:registry/1'])
+
     def test_pagination_same_timestamp_has_no_loss_or_duplicates(self):
         for name in ('a','b','c'):self.put(name)
         first=h.query(self.db,end=2,limit=2)

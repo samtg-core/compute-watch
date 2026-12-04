@@ -77,7 +77,7 @@ def event(lane, key, when, title, detail, ref=None, *, thread=None, actor=None,
                 at=stamp(when) or time.time(), title=title, detail=detail, ref=ref,
                 thread_id=thread, actor=actor, metadata=metadata or {}, kind=kind))
             HISTORY_DB.commit()
-            if kind != 'capacity':
+            if kind not in history_store.CAPACITY_KINDS:
                 HISTORY_REVISION += 1
     with LOCK:
         inserted=DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',
@@ -265,7 +265,7 @@ def plane_metadata(kind, envelope):
     if kind.startswith('lease.'):
         if not metadata.get('lease_id') and isinstance(payload.get('id'),str):
             metadata.update(history_store.dimensions({'lease_id':payload['id']}))
-        title=(metadata.get('service_id') or 'Unattributed service')+' · '+kind
+        title=(metadata.get('service_id') or metadata.get('holder') or 'Unattributed service')+' · '+kind
         detail=' · '.join(str(x) for x in (metadata.get('lease_id'),metadata.get('resource_id'),
                       str(metadata['memory_mb'])+' MB' if 'memory_mb' in metadata else None) if x)
         detail=detail or 'Registry lease event; source did not provide join IDs'
@@ -657,7 +657,8 @@ def resource_row(row):
                   kind='resource.observed', metadata={**lease,'lease_id':ident,'resource_id':row.get('id')})
     for ident in old_ids.keys()-new_ids.keys():
         event('model', f'{ident}/absent/{int(time.time())}', time.time(), 'Lease no longer in active snapshot',
-              f'{ident} · release time/cause not available')
+              f'{ident} · release time/cause not available', kind='resource.absent',
+              metadata={'lease_id':ident,'resource_id':row.get('id')})
     return stamp(row.get('last_stats'))
 
 def resource():
@@ -798,6 +799,7 @@ def history_result(query):
             end=float(value('end',time.time())),limit=int(value('limit',300)),before=before,
             service=value('service'),actor=value('actor'),thread=value('thread'),resource=value('resource'),
             capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1',
+            lease_events=value('lease_events')=='1',
             archive_count=value('archive_count')!='0', match_counts=value('match_counts')!='0')
 
 
@@ -809,6 +811,7 @@ def backfill_history():
     try:
         history_store.import_archives(db,[STATE/name for name in (
             'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl','image-store-events.jsonl')])
+        history_store.fold_lease_archive(db,STATE/'plane-events.jsonl')
         with LOCK:
             SOURCES['history']={'ok':True,'state':'ready','checked':time.time(),'sample':time.time(),
                 'note':'Indexed retained event archives; old missing identifiers remain unknown'}
