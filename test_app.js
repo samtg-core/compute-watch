@@ -166,3 +166,12 @@ vm.runInContext("state={now:100,sources:{'queue:q':{queue_kind:'model',resource_
 assert.equal(vm.runInContext("executionsFor('gpu').length",wallContext),0);
 assert.equal(vm.runInContext("state.now=190;executionsFor('gpu')",wallContext),null);
 assert.equal(vm.runInContext("executionsFor('other')",wallContext),null);
+
+// A short benchmark can carry a score without a provider prefill measurement.
+const evalContext = vm.createContext({
+  document: {createElement: element, querySelector() {return {...element(), addEventListener(){}}}},
+  fetch: async () => ({status:401}), setTimeout(){}
+});
+vm.runInContext(fs.readFileSync(__dirname+'/evals.js','utf8'),evalContext);
+const partial = vm.runInContext("card({host:'host',label:'benchmark',run_type:'short-benchmark',measurements:[{input_tokens:12,restored_tokens:0,prefill_seconds:null,wall_seconds:3,correct_rows:96}]})",evalContext);
+assert.ok(partial.children.some(c => c.textContent.includes('prefill time unavailable · 3.00 s total · 96 correct rows')));
