@@ -60,6 +60,12 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', `${fresh ? '' : 'last observed · '}${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));
       li.append(el('span', 'held ' + ago(now - (ts(l.granted_at) || now)))); list.append(li);
     }
+    for (const l of r.unsettled || []) {
+      const li = el('li');
+      li.append(el('span', (fresh ? 'Unsettled' : 'Last observed unsettled') + ' · ' + who(l), 'warn'));
+      li.append(el('span', size(l)));
+      list.append(li);
+    }
     for (const q of (r.queue || [])) {
       const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${who(q)} · ${size(q)}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}`, 'warn'));
       li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);

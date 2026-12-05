@@ -243,3 +243,4 @@ The dashboard and wall refresh every five seconds using authenticated
 in flight and retries a failed refresh. These snapshots carry live inference
 rows. The full observation API and retained history keep completed rows.
 The wall reports active registry leases separately from sampled device memory.
+Expired reservations still awaiting settlement appear as unsettled on the wall.
