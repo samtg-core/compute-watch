@@ -5,7 +5,7 @@ function element(tag='div'){return{tag,children:[],value:'',checked:false,
   get options(){return this.children.filter(e=>e.tag==='option')},
   append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},
   click(){},set innerHTML(value){throw Error('Do not inject HTML')}}}
-const context=vm.createContext({console,URLSearchParams,Date,JSON,
+const context=vm.createContext({console,URLSearchParams,Date,JSON,AbortSignal,
   location:{hash:'',pathname:'/'},history:{replaceState(){}},
   document:{createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)}},
   fetch:async()=>({status:401}),setInterval(){},setTimeout(){},clearTimeout(){},EventSource:class{}});
@@ -149,7 +149,7 @@ assert.equal(timeline.children,currentChildren,'live SSE leaves rendered history
 assert.equal(timeline.children.length,1);
 
 // Lease labels come from the registry, while the journal supplies each caller's offering.
-const wallContext=vm.createContext({
+const wallContext=vm.createContext({AbortSignal,
   document:{getElementById(){return {addEventListener(){}}}},
   fetch:async()=>({status:401}),setInterval(){}
 });

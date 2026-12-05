@@ -4,7 +4,7 @@
 const $ = id => document.getElementById(id);
 const NAMES = {'obelisk-services/gpu-0': 'Obelisk', 'claude-services-slice/gpu-0': 'Slice', 'wafer-services/gpu-metal': 'Wafer'};
 const LIVE_S = 3600;
-let state = null, evals = null, stream = null;
+let state = null, evals = null, loading = false;
 
 function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
 function ago(seconds) {
@@ -52,9 +52,12 @@ function renderDevices() {
     const ex = executionsFor(r.id), running = ex.filter(x => x.state === 'running'), queued = ex.filter(x => x.state === 'queued');
     card.append(row('Calls', `${running.length} running · ${queued.length} queued`, running.length ? 'ok' : ''));
     const leases = (r.leases || []).filter(l => l.status === 'active');
+    const source = state.sources?.['resource:' + r.id];
+    const fresh = source?.ok && now - source.checked < 60;
+    card.append(row('Active leases', fresh ? String(leases.length) : 'unknown · registry stale'));
     const list = el('ul');
     for (const l of leases) {
-      const li = el('li'); li.append(el('span', `${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));
+      const li = el('li'); li.append(el('span', `${fresh ? '' : 'last observed · '}${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));
       li.append(el('span', 'held ' + ago(now - (ts(l.granted_at) || now)))); list.append(li);
     }
     for (const q of (r.queue || [])) {
@@ -71,7 +74,7 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', 'calls waiting: ' + Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', '), 'warn'));
       li.append(el('span', `${queued.length}`)); list.append(li);
     }
-    if (!list.childElementCount) list.append(el('li', 'idle'));
+    if (!list.childElementCount) list.append(el('li', fresh ? 'No current lease or call observed' : 'Registry unavailable'));
     card.append(list);
     card.append(el('div', 'sampled ' + ago(now - ts(r.last_stats)) + ' ago', 'row'));
     return card;
@@ -96,7 +99,10 @@ function renderEvals() {
       card.append(row('Score', `${pass} / ${l.total || done}`, 'big'));
       if (done < (l.total || done)) card.append(row('Cases scored', `${done} of ${l.total}`));
     } else if (l.measurements) {
-      const list = el('ul');
+      const source = state.sources?.['resource:' + r.id];
+    const fresh = source?.ok && now - source.checked < 60;
+    card.append(row('Active leases', fresh ? String(leases.length) : 'unknown · registry stale'));
+    const list = el('ul');
       for (const m of l.measurements.slice(0, 6)) {
         const li = el('li'); li.append(el('span', `${m.arm}`));
         li.append(el('span', `${m.correct_rows ?? '?'}/96 · ${m.input_tokens ? Math.round(m.input_tokens / 1000) + 'K tok' : ''}`)); list.append(li);
@@ -120,18 +126,26 @@ async function loadEvals() {
   try { const r = await fetch('/api/evals', {cache: 'no-store'}); if (r.ok) { evals = await r.json(); renderEvals(); } } catch {}
 }
 async function connect() {
-  const r = await fetch('/api/state', {cache: 'no-store'});
-  if (r.status === 401) { $('login').hidden = false; $('wall').hidden = true; return; }
-  $('login').hidden = true; $('wall').hidden = false;
-  state = await r.json(); render(); loadEvals();
-  stream?.close(); stream = new EventSource('/api/stream');
-  stream.addEventListener('state', e => { state = JSON.parse(e.data); render(); });
-  stream.onerror = () => { $('status').textContent = 'stream reconnecting…'; };
+  if (loading) return;
+  loading = true;
+  try {
+    const r = await fetch('/api/wall', {cache: 'no-store', signal: AbortSignal.timeout(15000)});
+    if (r.status === 401) { $('login').hidden = false; $('wall').hidden = true; return; }
+    if (!r.ok) throw Error();
+    state = await r.json();
+    $('login').hidden = true; $('wall').hidden = false;
+    render();
+    if (!evals) void loadEvals();
+  } catch {
+    $('status').textContent = 'Refresh failed · retrying · last update ' +
+      (state ? new Date(state.now * 1000).toLocaleTimeString() : 'unknown');
+  } finally { loading = false; }
 }
 $('login').addEventListener('submit', async e => {
   e.preventDefault();
   const r = await fetch('/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: $('key').value})});
   if (r.ok) { $('key').value = ''; connect(); } else $('login-error').textContent = ' Key not accepted';
 });
+setInterval(connect, 5000);
 setInterval(loadEvals, 30000);
 connect();

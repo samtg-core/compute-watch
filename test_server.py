@@ -30,6 +30,20 @@ class Tests(unittest.TestCase):
     def tearDown(self):
         s.DB.close()
 
+    def test_browser_refresh_reads_current_leases_without_execution_history(self):
+        executions = {'old': {'state': 'complete'}, 'live': {'state': 'running'}}
+        queue = {'executions': executions}
+        s.CURRENT.update(queues={'q': queue}, queue=queue,
+                         resources={'gpu': {'leases': [{'id': 'lease1', 'status': 'active'}]}})
+        for wall in (True, False):
+            view = s.browser_snapshot(wall)['current']
+            self.assertEqual(set(view['queues']['q']['executions']), {'live'})
+            self.assertNotIn('queue', view)
+            self.assertEqual(view['resources']['gpu']['leases'][0]['id'], 'lease1')
+        s.CURRENT['resources']['gpu'] = {'leases': []}
+        self.assertEqual(s.browser_snapshot(True)['current']['resources']['gpu']['leases'], [])
+        self.assertIn('old', s.snapshot()['current']['queue']['executions'])
+
     def test_utc_dates(self):
         self.assertEqual(s.stamp('2026-10-16 22:00:00'), s.stamp('2026-10-16T22:00:00Z'))
         self.assertEqual(s.stamp('bad'), 0)

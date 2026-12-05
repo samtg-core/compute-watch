@@ -237,3 +237,9 @@ They expose a classification, host and required OS versions, provider and
 final lease state. A qualification does not contribute a case verdict.
 
 The wall labels model-service leases with the exact offering from the registry. The call list identifies the caller and offering from the gateway journal. Older leases can have no model label.
+
+The dashboard and wall refresh every five seconds using authenticated
+`/api/dashboard` and `/api/wall` snapshots. Each page allows one state request
+in flight and retries a failed refresh. These snapshots carry live inference
+rows. The full observation API and retained history keep completed rows.
+The wall reports active registry leases separately from sampled device memory.
