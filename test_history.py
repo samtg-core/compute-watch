@@ -41,12 +41,14 @@ class HistoryTests(unittest.TestCase):
 
     def test_a_lease_reads_as_one_row_from_grant_through_renewals_to_release(self):
         self.lease(1,'lease.granted',100,lease_id='L1',service_id='obelisk/model-service',
-                   resource_id='obelisk/gpu-0',memory_mb=8000)
+                   resource_id='obelisk/gpu-0',memory_mb=8000,model='test:lane-b')
         for i in range(3):self.lease(2+i,'lease.renewed',700+600*i,lease_id='L1',resource_id='obelisk/gpu-0')
         self.lease(5,'lease.released',2000,lease_id='L1',resource_id='obelisk/gpu-0')
         events=h.query(self.db,end=3000)['events']
         self.assertEqual([e['id'] for e in events],['lease:L1'])
         row=events[0]
+        self.assertIn('test:lane-b',row['detail'])
+        self.assertEqual(row['metadata']['model'],'test:lane-b')
         self.assertEqual(row['kind'],'lease')
         self.assertEqual(row['at'],100)
         self.assertEqual(row['title'],'obelisk/model-service · lease granted → released')

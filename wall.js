@@ -15,7 +15,7 @@ function ago(seconds) {
 }
 function ts(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? null : t / 1000; }
 function gb(mb) { return mb == null ? '?' : (mb / 1024).toFixed(1); }
-function who(l) { return l.service_id || l.agent_id || 'unknown'; }
+function who(l) { return [l.service_id || l.agent_id || 'unknown', l.model].filter(Boolean).join(' · '); }
 // An exclusive lease carries no memory_mb: it reserves the whole device. A sized lease with no size is unknown, never zero.
 function size(l) { return l.exclusive ? 'whole device' : l.memory_mb != null ? `${gb(l.memory_mb)} GB` : 'size unknown'; }
 function row(label, value, cls) { const r = el('div', null, 'row'); r.append(el('span', label)); r.append(el('b', value, cls)); return r; }
@@ -61,9 +61,13 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${who(q)} · ${size(q)}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}`, 'warn'));
       li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);
     }
-    for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + (x.owner || 'unknown'), 'ok')); li.append(el('span', 'running')); list.append(li); }
+    for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + [x.owner || 'unknown', x.model].filter(Boolean).join(' · '), 'ok')); li.append(el('span', 'running')); list.append(li); }
     if (queued.length) {
-      const counts = {}; for (const x of queued) counts[x.owner || 'unknown'] = (counts[x.owner || 'unknown'] || 0) + 1;
+      const counts = Object.create(null);
+      for (const x of queued) {
+        const key = [x.owner || 'unknown', x.model].filter(Boolean).join(' · ');
+        counts[key] = (counts[key] || 0) + 1;
+      }
       const li = el('li'); li.append(el('span', 'calls waiting: ' + Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', '), 'warn'));
       li.append(el('span', `${queued.length}`)); list.append(li);
     }

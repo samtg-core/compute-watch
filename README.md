@@ -235,3 +235,5 @@ Host compatibility qualifiers use the same report manifest fields with
 `run_type: qualification` and a `hermes-qualification-evidence/1` report.
 They expose a classification, host and required OS versions, provider and
 final lease state. A qualification does not contribute a case verdict.
+
+The wall labels model-service leases with the exact offering from the registry. The call list identifies the caller and offering from the gateway journal. Older leases can have no model label.
