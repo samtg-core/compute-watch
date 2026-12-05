@@ -161,3 +161,8 @@ for(const model of ['demo:lane-a','demo:lane-b','demo:bf16']){
 assert.equal(vm.runInContext("who({service_id:'device/service',memory_mb:61440})",wallContext),'device/service');
 
 vm.runInContext("evals={lanes:[{label:'retrieval',measurements:[{arm:'q4',correct_rows:96}]}]};renderEvals()",wallContext);
+
+vm.runInContext("state={now:100,sources:{'queue:q':{queue_kind:'model',resource_ids:['gpu'],source_id:'q',ok:true,checked:99}},current:{queues:{q:{executions:{}}}}}",wallContext);
+assert.equal(vm.runInContext("executionsFor('gpu').length",wallContext),0);
+assert.equal(vm.runInContext("state.now=190;executionsFor('gpu')",wallContext),null);
+assert.equal(vm.runInContext("executionsFor('other')",wallContext),null);

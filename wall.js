@@ -21,10 +21,16 @@ function size(l) { return l.exclusive ? 'whole device' : l.memory_mb != null ? `
 function row(label, value, cls) { const r = el('div', null, 'row'); r.append(el('span', label)); r.append(el('b', value, cls)); return r; }
 
 function executionsFor(resource) {
-  const queues = Object.values(state?.current?.queues || {}).filter(q => q.queue_kind !== 'image');
-  const out = [];
-  for (const q of queues) for (const x of Object.values(q.executions || {})) if (x.resource_id === resource && ['running', 'queued', 'uncertain'].includes(x.state)) out.push(x);
-  return out;
+  const sources = Object.entries(state.sources || {}).filter(([key, src]) =>
+    key.startsWith('queue:') && src.queue_kind === 'model' && src.resource_ids?.includes(resource));
+  if (!sources.length) return null;
+  const rows = [];
+  for (const [, src] of sources) {
+    const queue = state.current.queues?.[src.source_id];
+    if (!src.ok || !(state.now - src.checked < 90) || !queue?.executions) return null;
+    rows.push(...Object.values(queue.executions).filter(x => x.resource_id === resource));
+  }
+  return rows;
 }
 function hostFor(resource) {
   const hosts = state?.current?.hosts || {};
@@ -49,8 +55,8 @@ function renderDevices() {
       const pressure = host.pressure === '1' ? 'normal' : host.pressure === '2' ? 'warning' : host.pressure === '4' ? 'critical' : 'unknown';
       card.append(row('Pressure · swap', `${pressure} · ${swap ? swap[1] : '?'}`, pressure === 'normal' ? 'ok' : pressure === 'unknown' ? '' : 'bad'));
     }
-    const ex = executionsFor(r.id), running = ex.filter(x => x.state === 'running'), queued = ex.filter(x => x.state === 'queued');
-    card.append(row('Calls', `${running.length} running · ${queued.length} queued`, running.length ? 'ok' : ''));
+    const ex = executionsFor(r.id), running = (ex || []).filter(x => x.state === 'running'), queued = (ex || []).filter(x => x.state === 'queued');
+    card.append(row('Gateway calls', ex === null ? 'unknown · journal unavailable' : `${running.length} running · ${queued.length} queued`, running.length ? 'ok' : ''));
     const leases = (r.leases || []).filter(l => l.status === 'active');
     const source = state.sources?.['resource:' + r.id];
     const fresh = source?.ok && now - source.checked < 60;
@@ -80,7 +86,7 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', 'calls waiting: ' + Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', '), 'warn'));
       li.append(el('span', `${queued.length}`)); list.append(li);
     }
-    if (!list.childElementCount) list.append(el('li', fresh ? 'No current lease or call observed' : 'Registry unavailable'));
+    if (!list.childElementCount) list.append(el('li', fresh ? 'No active lease recorded' : 'Registry unavailable'));
     card.append(list);
     card.append(el('div', 'sampled ' + ago(now - ts(r.last_stats)) + ' ago', 'row'));
     return card;
