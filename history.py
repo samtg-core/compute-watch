@@ -7,7 +7,7 @@ import time
 
 IDENTIFIERS = ('service_id', 'resource_id', 'lease_id', 'job_id', 'execution_id',
                'grant_id', 'requester_id', 'work_session_id', 'state', 'event_type',
-               'output_file_id', 'batch_id', 'previous_id', 'holder')
+               'output_file_id', 'batch_id', 'previous_id', 'holder', 'model')
 
 
 def dimensions(value):
@@ -45,6 +45,8 @@ def connect(path):
             service_id TEXT, resource_id TEXT, memory_mb REAL, holder TEXT);
         CREATE INDEX IF NOT EXISTS lease_events_block ON lease_events(block, at);
     ''')
+    if 'model' not in {row['name'] for row in db.execute('PRAGMA table_info(lease_events)')}:
+        db.execute('ALTER TABLE lease_events ADD COLUMN model TEXT')
     return db
 
 
@@ -96,9 +98,9 @@ def fold_lease(db, event_id, kind, at, meta):
         # whichever records the lease first decides its row.
         db.execute('INSERT OR IGNORE INTO lease_chain VALUES(?,?)', (lease, block))
         block = db.execute('SELECT block FROM lease_chain WHERE lease_id=?', (lease,)).fetchone()[0]
-    db.execute('INSERT OR REPLACE INTO lease_events VALUES(?,?,?,?,?,?,?,?,?)', (
+    db.execute('INSERT OR REPLACE INTO lease_events VALUES(?,?,?,?,?,?,?,?,?,?)', (
         event_id, block, kind, at, lease, meta.get('service_id'), meta.get('resource_id'),
-        meta.get('memory_mb'), meta.get('holder')))
+        meta.get('memory_mb'), meta.get('holder'), meta.get('model')))
     put_lease_block(db, block)
 
 
@@ -124,7 +126,7 @@ def put_lease_block(db, block):
         title = 'lease queued' + (' → ' + LEASE_ENDS[end['kind']] if end else '')
     else:
         title = 'lease granted' + (' → ' + LEASE_ENDS[end['kind']] if end else '')
-    detail = [current, resource, f'{memory:g} MB' if memory is not None else None]
+    detail = [current, resource, first('model'), f'{memory:g} MB' if memory is not None else None]
     if queued and granted and granted[0] >= queued[0]:
         detail.append('waited ' + span(granted[0] - queued[0]))
     if opened is not None and not granted:
@@ -144,7 +146,7 @@ def put_lease_block(db, block):
         (service or holder or 'Unattributed service') + ' · ' + title,
         ' · '.join(str(x) for x in detail if x), None, None, None, service, 'lease',
         json.dumps(dimensions({'lease_id': current, 'resource_id': resource, 'service_id': service,
-                               'holder': holder,
+                               'holder': holder, 'model': first('model'),
                                'memory_mb': memory, 'event_type': 'lease',
                                'state': LEASE_ENDS[end['kind']] if end else
                                         'granted' if opened is not None else 'queued'}))))

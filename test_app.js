@@ -147,3 +147,15 @@ const currentChildren=timeline.children;
 vm.runInContext('acceptState({...last,history_revision:999})',context);
 assert.equal(timeline.children,currentChildren,'live SSE leaves rendered history alone');
 assert.equal(timeline.children.length,1);
+
+// Lease labels come from the registry, while the journal supplies each caller's offering.
+const wallContext=vm.createContext({
+  document:{getElementById(){return {addEventListener(){}}}},
+  fetch:async()=>({status:401}),setInterval(){}
+});
+vm.runInContext(fs.readFileSync(__dirname+'/wall.js','utf8'),wallContext);
+for(const model of ['demo:lane-a','demo:lane-b','demo:bf16']){
+  assert.equal(vm.runInContext('who('+JSON.stringify({service_id:'device/service',model,memory_mb:61440})+')',wallContext),
+    'device/service · '+model);
+}
+assert.equal(vm.runInContext("who({service_id:'device/service',memory_mb:61440})",wallContext),'device/service');

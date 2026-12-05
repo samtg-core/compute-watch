@@ -106,7 +106,7 @@ def queue_baseline(row,source_id,service_id=None):
     with LOCK:
         state={'source_id':source_id,'service_id':service_id,'queue_kind':'model','baseline_cursor':row['event_cursor'],
             'executions':{r['id']:{'state':r['state'],'owner':r['owner'],'grant_id':r['grant_id'],
-                'resource_id':r.get('resource')} for r in row['requests']},
+                'resource_id':r.get('resource'), 'model':r.get('model')} for r in row['requests']},
             'baseline_observed_at':row['observed_at']}
         CURRENT.setdefault('queues',{})[source_id]=state
         CURRENT['queue']=state  # compatibility only; the UI uses the source-separated map
@@ -146,7 +146,7 @@ def queue_event(row,source_id,service_id=None):
             previous=state['executions'].get(value['execution_id'],{}).get('seq',0)
             if value['seq']>max(state.get('baseline_cursor',0),previous):
                 state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
-                    'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource')}
+                    'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource'), 'model':value.get('model')}
         if value['seq']>state.get('last_event_seq',0):
             state['last_event_seq']=value['seq']
             state['last_event_at']=value['at']
@@ -266,7 +266,7 @@ def plane_metadata(kind, envelope):
         if not metadata.get('lease_id') and isinstance(payload.get('id'),str):
             metadata.update(history_store.dimensions({'lease_id':payload['id']}))
         title=(metadata.get('service_id') or metadata.get('holder') or 'Unattributed service')+' · '+kind
-        detail=' · '.join(str(x) for x in (metadata.get('lease_id'),metadata.get('resource_id'),
+        detail=' · '.join(str(x) for x in (metadata.get('model'),metadata.get('lease_id'),metadata.get('resource_id'),
                       str(metadata['memory_mb'])+' MB' if 'memory_mb' in metadata else None) if x)
         detail=detail or 'Registry lease event; source did not provide join IDs'
     return {'actor':actor, 'thread_id':thread, 'source_at':stamp(envelope.get('timestamp')) or None,
@@ -614,7 +614,7 @@ def agents():
 def resource_row(row):
     safe = {k: row.get(k) for k in ('id','device_id','type','model','specs','utilisation', 'last_stats', 'status', 'available_memory_mb','expiry_policy')}
     for name in ('leases','queue','unsettled'):
-        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','memory_mb','exclusive','priority',
+        safe[name] = [dict({k: lease.get(k) for k in ('id','lease_id','service_id','agent_id','model','memory_mb','exclusive','priority',
                       'granted_at','created_at','status','queue_position','settled_at','expired_at')},
                           id=lease.get('id') or lease.get('lease_id'))
                       for lease in row.get(name, [])]
