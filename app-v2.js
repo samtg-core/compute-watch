@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let last=null,paused=false,lastSuccess=0,stream=null,historyData=null,requestSerial=0,refreshTimer=null,historyLoading=false,historyPaged=false;
+let last=null,paused=false,lastSuccess=0,historyData=null,requestSerial=0,refreshTimer=null,historyLoading=false,historyPaged=false;
 const age=t=>!t?'unknown':Math.max(0,Math.floor(Date.now()/1000-t))+'s ago';
 const date=t=>t?new Date(t*1000).toLocaleString():'unknown';
 const safe=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e};
@@ -64,7 +64,7 @@ for(const item of images){const card=safe('article','','pool'),state=item.state,
 $('agents').replaceChildren();
 const agents=Object.values(last.current).filter(x=>x?.seat);
 if(chosen){$('agents').append(safe('div','Agent observations are not joined to this compute resource; choose All compute resources to inspect them.','small'))}
-else for(const a of agents.sort((a,b)=>(b.observed||0)-(a.observed||0))){
+else if($('agent-observations').open) for(const a of agents.sort((a,b)=>(b.observed||0)-(a.observed||0))){
  const coverage=a.mode==='event_stream'?freshness(a.source,90):'sampled';const e=safe('div','','agent');
  e.append(safe('strong',a.seat+' · '+a.thread),safe('div',coverage+' · '+(a.turn_state??'turn state unknown'),'small'),safe('div','Receipt '+a.receipt+' · input '+(a.input??'—')+' · '+(a.tools??'—')+' tools','small'),safe('div','Last evidenced activity '+age(a.observed)+' · quiet is not failure','small'));$('agents').append(e);
 }
@@ -96,10 +96,31 @@ function acceptState(state){
 }
 async function unlock(key){const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});if(!r.ok)throw Error('Invalid key');$('key').value='';await connect()}
 $('login').onsubmit=async e=>{e.preventDefault();try{await unlock($('key').value)}catch{$('login-error').textContent='Could not unlock'}};
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume live':'Pause view';if(paused){clearTimeout(refreshTimer);refreshTimer=null;stream?.close();stream=null;$('connection').textContent='VIEW PAUSED · workers unchanged'}else connect()};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume live':'Pause view';if(paused){clearTimeout(refreshTimer);refreshTimer=null;$('connection').textContent='VIEW PAUSED · workers unchanged'}else connect()};
 for(const id of ['window','thread-filter','actor-filter','service-filter','resource-filter','capacity','heartbeats','lease-events'])$(id).onchange=()=>{renderCurrent();loadHistory()};
 $('load-more').onclick=()=>loadHistory(true);
 $('export').onclick=()=>{if(!historyData)return;const data={...historyData,note:'Loaded metadata only; follow next cursor when more pages exist',selected_run:selectedRange($('window').value,Date.now()/1000,last.runs||[]).run};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='compute-metadata.json';a.click();URL.revokeObjectURL(url)};
-async function connect(){if(paused)return;stream?.close();try{const r=await fetch('/api/state');if(r.status===401){$('login').hidden=false;$('dashboard').hidden=true;$('connection').textContent='Private viewer · unlock required';return}if(!r.ok)throw Error();last=await r.json();$('login').hidden=true;$('dashboard').hidden=false;render();void loadHistory();stream=new EventSource('/api/stream');stream.addEventListener('state',e=>acceptState(JSON.parse(e.data)));stream.onerror=()=>{$('connection').textContent='STREAM RECONNECTING · last update '+age(lastSuccess/1000);$('connection').className='bad'}}catch{$('connection').textContent='VIEWER DISCONNECTED';$('connection').className='bad'}}
+let refreshing = false, initialized = false;
+async function connect(){
+  if(paused || refreshing)return;
+  refreshing=true;
+  try{
+    const r=await fetch('/api/dashboard',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+    if(paused)return;
+    if(r.status===401){$('login').hidden=false;$('dashboard').hidden=true;return}
+    if(!r.ok)throw Error();
+    const next=await r.json();
+    if(paused)return;
+    $('login').hidden=true;$('dashboard').hidden=false;
+    if(!initialized){last=next;renderFilters();void loadHistory();initialized=true}
+    acceptState(next);
+  }catch{
+    $('connection').textContent='Refresh failed · retrying · last update '+age(lastSuccess/1000);
+    $('connection').className='bad';
+  }finally{refreshing=false}
+}
+setInterval(connect,5000);
 const fragment=new URLSearchParams(location.hash.slice(1));const key=fragment.get('key');if(key){history.replaceState(null,'',location.pathname);unlock(key).catch(()=>connect())}else connect();setInterval(()=>{if(!paused&&last){$('clock').textContent=new Date().toLocaleTimeString()}},1000);
-setInterval(()=>{if(!paused)renderCurrent()},15000);
+
+
+$('agent-observations').ontoggle=()=>{if(last)renderCurrent()};

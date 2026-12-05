@@ -764,6 +764,30 @@ def model_log():
     # Transport read freshness, not proof of active work or log progress.
     return time.time()
 
+def browser_snapshot(wall=False):
+    """Project current browser data without replaying the execution archive."""
+    with LOCK:
+        current = ({k: CURRENT[k] for k in ('resources', 'hosts') if k in CURRENT}
+                   if wall else CURRENT.copy())
+        def live_queue(queue):
+            if 'executions' not in queue:
+                return queue.copy()
+            return {**queue, 'executions': {
+                key: row for key, row in queue['executions'].items()
+                if row.get('state') in ('queued', 'running', 'uncertain')}}
+        if 'queues' in CURRENT:
+            current.pop('queue', None)  # the old alias duplicates a source
+            current['queues'] = {key: live_queue(q) for key, q in CURRENT['queues'].items()
+                                 if not wall or q.get('queue_kind') != 'image'}
+        elif 'queue' in current:
+            current['queue'] = live_queue(current['queue'])
+        result = {'now': time.time(), 'revision': REVISION, 'sources': SOURCES.copy(),
+                  'current': current, 'history_revision': HISTORY_REVISION}
+    if not wall:
+        result.update(runs=run_catalog(), supervision=json.loads((HERE/'supervision.json').read_text()))
+    return result
+
+
 def snapshot():
     with LOCK:
         # Busy model logs must not evict the quieter publication lane from the view.
@@ -888,6 +912,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, eval_watch.snapshot(STATE, time.time()))
             except (OSError, KeyError, TypeError, ValueError):
                 return self.send(503, {'error': 'Eval sources unavailable'})
+        if self.path in ('/api/wall', '/api/dashboard'):
+            if not self.allowed():
+                return self.send(401, {'error': 'unlock required'})
+            return self.send(200, browser_snapshot(wall=self.path == '/api/wall'))
         if self.path == '/api/state':
             return self.send(200, snapshot()) if self.allowed() else self.send(401, {'error': 'unlock required'})
         if self.path == '/api/stream':
