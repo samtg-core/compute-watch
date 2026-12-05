@@ -29,9 +29,13 @@ function card(run) {
       return article;
     }
     for (const m of run.measurements) {
-      article.append(node('p', `${m.input_tokens.toLocaleString()} tokens · ${m.cache_budget || 'Unknown cache budget'} · ${m.arm} · repeat ${m.repetition} · ` +
-        `${m.restored_tokens.toLocaleString()} restored · ${m.prefill_seconds.toFixed(2)} s prefill · ` +
-        `${m.wall_seconds.toFixed(2)} s total · ${m.correct_rows} correct rows`));
+      const prefill = Number.isFinite(m.prefill_seconds) ? m.prefill_seconds.toFixed(2) + ' s prefill' : 'prefill time unavailable';
+      const elapsed = Number.isFinite(m.wall_seconds) ? m.wall_seconds.toFixed(2) + ' s total' : 'total time unavailable';
+      article.append(node('p', [
+        (m.input_tokens?.toLocaleString() ?? '?') + ' tokens', m.cache_budget || 'Unknown cache budget',
+        m.arm, 'repeat ' + m.repetition, (m.restored_tokens?.toLocaleString() ?? '?') + ' restored',
+        prefill, elapsed, m.correct_rows + ' correct rows'
+      ].join(' · ')));
     }
     article.append(node('small', `Ledger #${run.ledger}`));
     return article;

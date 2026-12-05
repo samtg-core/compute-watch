@@ -247,3 +247,4 @@ Expired reservations still awaiting settlement appear as unsettled on the wall.
 Gateway call counts cover model journals only. Direct model traffic may occupy a
 leased device without a gateway call. The wall shows an unknown count when its
 model journal is unavailable.
+Short benchmark cards display unavailable timings alongside the recorded results.
