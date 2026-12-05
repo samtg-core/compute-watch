@@ -8,3 +8,10 @@
 .eval-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;align-items:start}.eval-grid h2{font-size:20px;margin:4px 0 12px}.eval-grid summary{cursor:pointer}.eval-grid small{color:var(--muted)}a[href="/evals"],a[href="/"]{color:var(--green)}
 
 #eval-controls{padding:0 24px}#eval-controls[hidden]{display:none}#eval-controls label{display:flex;gap:8px;align-items:center}#eval-controls input{max-width:100%}
+
+#history-grid.device-history { overflow-x: auto; }
+.device-history .heads, .device-history .row {
+  grid-template-columns: repeat(var(--device-columns), minmax(13rem, 1fr));
+  min-width: calc(var(--device-columns) * 14rem);
+}
+.device-history .heads h2 { color: var(--ink); overflow-wrap: anywhere; }

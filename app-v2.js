@@ -74,7 +74,70 @@ $('plane-status').textContent='Coverage: '+Object.keys(last.sources).filter(k=>k
 
 function renderHistory(){if(!historyData)return;const range=selectedRange($('window').value,Date.now()/1000,last?.runs||[]),c=historyData.coverage||{},total=Object.values(historyData.counts||{}).reduce((a,b)=>a+b,0);$('history-status').textContent=`${last?.sources.history?.state||'Index status unknown'} · retained ${date(c.first)} → ${date(c.last)} · ${historyData.events.length}${historyData.counts==null?'':' of '+total} matching event${(historyData.counts==null?historyData.events.length:total)===1?'':'s'} loaded${historyData.more?' (older pages available)':''}. Capacity ticks ${$('capacity').checked?'included':'hidden, not discarded'}.`;
 const summary=$('run-summary');summary.replaceChildren();if(range.run)summary.append(safe('strong',range.run.title),safe('p',range.run.status+' · '+date(range.start)+' → '+date(range.end)),safe('p',range.run.results));else summary.append(safe('strong',$('window').value==='all'?'All retained metadata':$('window').value==='week'?'Last seven days':'Live · last six hours'),safe('p','Event history is not a reconstructed hardware utilisation or completion verdict.'));
-const groups=new Map();for(const e of historyData.events){const bucket=Math.floor(e.at/60);if(!groups.has(bucket))groups.set(bucket,[]);groups.get(bucket).push(e)}const list=$('timeline');list.replaceChildren();for(const events of groups.values()){const row=safe('div','','row');for(const lane of ['plane','agent','model']){const cell=safe('div','','cell');for(const e of events.filter(e=>e.lane===lane)){const card=safe('article','',`event ${lane}-event`);card.append(safe('time',date(e.at)));const heartbeat=e.kind==='health.reported';const title=safe('h3',heartbeat?((e.service_id||'Service')+' · heartbeat'):e.title);if(e.ref){const a=safe('a',e.title);a.href=e.ref;a.target='_blank';a.rel='noreferrer';title.replaceChildren(a)}card.append(title);if(e.service_id)card.append(safe('span',e.service_id,'badge'));card.append(safe('p',heartbeat?'Service health report · not a compute measurement or job completion':e.detail));const m=e.metadata||{};const ids=['resource_id','lease_id','job_id','execution_id','work_session_id'].filter(k=>m[k]).map(k=>k+': '+m[k]);if(ids.length)card.append(safe('p',ids.join(' · '),'small'));cell.append(card)}row.append(cell)}list.append(row)}if(!groups.size)list.append(safe('div','No retained events match. This is not proof of idle.','empty'));$('load-more').hidden=!historyData.more}
+renderTimeline(historyData.events);
+$('load-more').hidden=!historyData.more}
+
+function eventCard(e) {
+  const card = safe('article', '', `event ${e.lane}-event`);
+  const heartbeat = e.kind === 'health.reported';
+  const title = safe('h3', heartbeat ? (e.service_id || 'Service') + ' · heartbeat' : e.title);
+  if (e.ref) {
+    const link = safe('a', e.title);
+    link.href = e.ref;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    title.replaceChildren(link);
+  }
+  card.append(safe('time', date(e.at)), title);
+  if (e.service_id) card.append(safe('span', e.service_id, 'badge'));
+  card.append(safe('p', heartbeat ? 'Service health report · not a compute measurement or job completion' : e.detail));
+  const metadata = e.metadata || {};
+  const ids = ['resource_id', 'lease_id', 'job_id', 'execution_id', 'work_session_id']
+    .filter(key => metadata[key]).map(key => key + ': ' + metadata[key]);
+  if (ids.length) card.append(safe('p', ids.join(' · '), 'small'));
+  return card;
+}
+
+function renderTimeline(events) {
+  const byDevice = $('history-layout').value === 'devices';
+  const deviceByResource = new Map(resourceRows().filter(r => r.id && r.device_id).map(r => [r.id, r.device_id]));
+  const device = id => deviceByResource.get(id);
+  const resource = $('resource-filter').value;
+  const known = resource ? [resource] : [...deviceByResource.keys()];
+  const columns = byDevice
+    ? [...new Set(known.map(device).filter(Boolean))].sort()
+    : ['plane', 'agent', 'model'];
+  const labels = byDevice ? columns : ['Samcloud publications', 'Agent / rail', 'Services / compute'];
+  const grid = $('history-grid');
+  grid.className = byDevice ? 'device-history' : '';
+  grid.style.setProperty('--device-columns', Math.max(1, columns.length));
+  $('column-heads').replaceChildren(...labels.map(label => safe('h2', label)));
+  const minutes = new Map();
+  let unassigned = 0;
+  for (const e of events) {
+    const column = byDevice ? device(e.metadata?.resource_id) : e.lane;
+    if (!column) { unassigned++; continue; }
+    const minute = Math.floor(e.at / 60);
+    if (!minutes.has(minute)) minutes.set(minute, new Map());
+    const cells = minutes.get(minute);
+    if (!cells.has(column)) cells.set(column, []);
+    cells.get(column).push(e);
+  }
+  const timeline = $('timeline');
+  timeline.replaceChildren();
+  for (const cells of minutes.values()) {
+    const row = safe('div', '', 'row');
+    for (const column of columns) {
+      const cell = safe('div', '', 'cell');
+      for (const e of cells.get(column) || []) cell.append(eventCard(e));
+      row.append(cell);
+    }
+    timeline.append(row);
+  }
+  if (!minutes.size) timeline.append(safe('div', 'No matching events in the loaded history.', 'empty'));
+  if (unassigned) $('history-status').textContent += ' · '+unassigned+' loaded events have no registered device mapping.';
+}
+
 function render(){renderFilters();renderCurrent();renderHistory()}
 function scheduleHistoryRefresh(){
   if(paused||historyPaged||refreshTimer!==null)return;
@@ -120,7 +183,12 @@ async function connect(){
   }finally{refreshing=false}
 }
 setInterval(connect,5000);
-const fragment=new URLSearchParams(location.hash.slice(1));const key=fragment.get('key');if(key){history.replaceState(null,'',location.pathname);unlock(key).catch(()=>connect())}else connect();setInterval(()=>{if(!paused&&last){$('clock').textContent=new Date().toLocaleTimeString()}},1000);
+$('history-layout').value = new URLSearchParams(location.hash.slice(1)).get('view') === 'devices' ? 'devices' : 'sources';
+$('history-layout').onchange = () => {
+  history.replaceState(null, '', location.pathname + ($('history-layout').value === 'devices' ? '#view=devices' : ''));
+  renderHistory();
+};
+const fragment=new URLSearchParams(location.hash.slice(1));const key=fragment.get('key');if(key){history.replaceState(null,'',location.pathname+($('history-layout').value==='devices'?'#view=devices':''));unlock(key).catch(()=>connect())}else connect();setInterval(()=>{if(!paused&&last){$('clock').textContent=new Date().toLocaleTimeString()}},1000);
 
 
 $('agent-observations').ontoggle=()=>{if(last)renderCurrent()};
