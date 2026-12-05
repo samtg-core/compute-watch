@@ -244,3 +244,6 @@ in flight and retries a failed refresh. These snapshots carry live inference
 rows. The full observation API and retained history keep completed rows.
 The wall reports active registry leases separately from sampled device memory.
 Expired reservations still awaiting settlement appear as unsettled on the wall.
+Gateway call counts cover model journals only. Direct model traffic may occupy a
+leased device without a gateway call. The wall shows an unknown count when its
+model journal is unavailable.
