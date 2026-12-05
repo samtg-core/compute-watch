@@ -1,7 +1,7 @@
 // Exercise the shipped browser freshness function, not a reimplemented rule.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const elements=new Map();
-function element(tag='div'){return{tag,children:[],value:'',checked:false,
+function element(tag='div'){return{tag,children:[],value:'',checked:false,style:{setProperty(){}},
   get options(){return this.children.filter(e=>e.tag==='option')},
   append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},
   click(){},set innerHTML(value){throw Error('Do not inject HTML')}}}
@@ -175,3 +175,12 @@ const evalContext = vm.createContext({
 vm.runInContext(fs.readFileSync(__dirname+'/evals.js','utf8'),evalContext);
 const partial = vm.runInContext("card({host:'host',label:'benchmark',run_type:'short-benchmark',measurements:[{input_tokens:12,restored_tokens:0,prefill_seconds:null,wall_seconds:3,correct_rows:96}]})",evalContext);
 assert.ok(partial.children.some(c => c.textContent.includes('prefill time unavailable · 3.00 s total · 96 correct rows')));
+
+vm.runInContext(`last.current.resources = {a:{id:'host-a/gpu',device_id:'A'},b:{id:'host-b/gpu',device_id:'B'}};
+  historyData.resources=[]; $('history-layout').value='devices'; $('resource-filter').value='';
+  renderTimeline([{at:120,lane:'model',title:'B at 120',metadata:{resource_id:'host-b/gpu'}},
+    {at:60,lane:'plane',title:'A at 60',metadata:{resource_id:'host-a/gpu'}},
+    {at:60,lane:'agent',title:'unjoined',metadata:{}}])`,context);
+assert.deepEqual(elements.get('column-heads').children.map(e=>e.textContent),['A','B']);
+assert.deepEqual(timeline.children.map(row=>row.children.map(cell=>cell.children.length)),[[0,1],[1,0]]);
+assert.match(elements.get('history-status').textContent,/1 loaded events have no registered device mapping/);
