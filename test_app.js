@@ -150,7 +150,7 @@ assert.equal(timeline.children.length,1);
 
 // Lease labels come from the registry, while the journal supplies each caller's offering.
 const wallContext=vm.createContext({AbortSignal,
-  document:{getElementById(){return {addEventListener(){}}}},
+  document:{createElement:element,getElementById(){return {...element(),addEventListener(){}}}},
   fetch:async()=>({status:401}),setInterval(){}
 });
 vm.runInContext(fs.readFileSync(__dirname+'/wall.js','utf8'),wallContext);
@@ -159,3 +159,5 @@ for(const model of ['demo:lane-a','demo:lane-b','demo:bf16']){
     'device/service · '+model);
 }
 assert.equal(vm.runInContext("who({service_id:'device/service',memory_mb:61440})",wallContext),'device/service');
+
+vm.runInContext("evals={lanes:[{label:'retrieval',measurements:[{arm:'q4',correct_rows:96}]}]};renderEvals()",wallContext);

@@ -60,6 +60,12 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', `${fresh ? '' : 'last observed · '}${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));
       li.append(el('span', 'held ' + ago(now - (ts(l.granted_at) || now)))); list.append(li);
     }
+    for (const l of r.unsettled || []) {
+      const li = el('li');
+      li.append(el('span', (fresh ? 'Unsettled' : 'Last observed unsettled') + ' · ' + who(l), 'warn'));
+      li.append(el('span', size(l)));
+      list.append(li);
+    }
     for (const q of (r.queue || [])) {
       const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${who(q)} · ${size(q)}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}`, 'warn'));
       li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);
@@ -99,10 +105,7 @@ function renderEvals() {
       card.append(row('Score', `${pass} / ${l.total || done}`, 'big'));
       if (done < (l.total || done)) card.append(row('Cases scored', `${done} of ${l.total}`));
     } else if (l.measurements) {
-      const source = state.sources?.['resource:' + r.id];
-    const fresh = source?.ok && now - source.checked < 60;
-    card.append(row('Active leases', fresh ? String(leases.length) : 'unknown · registry stale'));
-    const list = el('ul');
+      const list = el('ul');
       for (const m of l.measurements.slice(0, 6)) {
         const li = el('li'); li.append(el('span', `${m.arm}`));
         li.append(el('span', `${m.correct_rows ?? '?'}/96 · ${m.input_tokens ? Math.round(m.input_tokens / 1000) + 'K tok' : ''}`)); list.append(li);
