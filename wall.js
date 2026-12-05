@@ -105,10 +105,7 @@ function renderEvals() {
       card.append(row('Score', `${pass} / ${l.total || done}`, 'big'));
       if (done < (l.total || done)) card.append(row('Cases scored', `${done} of ${l.total}`));
     } else if (l.measurements) {
-      const source = state.sources?.['resource:' + r.id];
-    const fresh = source?.ok && now - source.checked < 60;
-    card.append(row('Active leases', fresh ? String(leases.length) : 'unknown · registry stale'));
-    const list = el('ul');
+      const list = el('ul');
       for (const m of l.measurements.slice(0, 6)) {
         const li = el('li'); li.append(el('span', `${m.arm}`));
         li.append(el('span', `${m.correct_rows ?? '?'}/96 · ${m.input_tokens ? Math.round(m.input_tokens / 1000) + 'K tok' : ''}`)); list.append(li);
