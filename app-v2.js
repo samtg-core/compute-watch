@@ -100,6 +100,35 @@ function eventCard(e) {
   return card;
 }
 
+function renderColumnHeads() {
+  const byDevice = $('history-layout').value === 'devices';
+  const groups = new Map();
+  for (const r of selectedResources()) {
+    if (!r.device_id || !r.id) continue;
+    if (!groups.has(r.device_id)) groups.set(r.device_id, []);
+    groups.get(r.device_id).push(r);
+  }
+  const labels = byDevice ? [...groups.keys()].sort() : ['Samcloud publications', 'Agent / rail', 'Services / compute'];
+  const grid = $('history-grid');
+  grid.className = byDevice ? 'device-history' : '';
+  grid.style.setProperty('--device-columns', Math.max(1, labels.length));
+  const calls = byDevice ? queueExecutions() : [];
+  $('column-heads').replaceChildren(...labels.map(label => {
+    const head = safe('h2', label);
+    if (!byDevice) return head;
+    const pools = groups.get(label);
+    const ids = new Set(pools.map(r => r.id));
+    const held = pools.flatMap(r => (r.leases || []).filter(l => l.status === 'active'));
+    const leaseText = pools.every(registryCurrent) ? held.length + (held.length === 1 ? ' lease held' : ' leases held') : 'held leases unknown';
+    const sources = Object.entries(last.sources).filter(([key,v]) => key.startsWith('queue:') && v.queue_kind === 'model' && v.resource_ids?.some(id => ids.has(id)));
+    const covered = sources.length && sources.every(([key,v]) => freshness(key,90) === 'connected' && last.current.queues?.[v.source_id]?.executions);
+    const active = calls.filter(e => ids.has(e.resource_id));
+    const callText = covered ? active.filter(e => e.state === 'running').length+' running · '+active.filter(e => e.state === 'queued').length+' queued' : 'gateway calls unknown';
+    head.append(safe('small', 'Now · '+leaseText+' · '+callText));
+    return head;
+  }));
+}
+
 function renderTimeline(events) {
   const byDevice = $('history-layout').value === 'devices';
   const deviceByResource = new Map(resourceRows().filter(r => r.id && r.device_id).map(r => [r.id, r.device_id]));
@@ -109,11 +138,7 @@ function renderTimeline(events) {
   const columns = byDevice
     ? [...new Set(known.map(device).filter(Boolean))].sort()
     : ['plane', 'agent', 'model'];
-  const labels = byDevice ? columns : ['Samcloud publications', 'Agent / rail', 'Services / compute'];
-  const grid = $('history-grid');
-  grid.className = byDevice ? 'device-history' : '';
-  grid.style.setProperty('--device-columns', Math.max(1, columns.length));
-  $('column-heads').replaceChildren(...labels.map(label => safe('h2', label)));
+  renderColumnHeads();
   const minutes = new Map();
   let unassigned = 0;
   for (const e of events) {
@@ -157,6 +182,7 @@ function acceptState(state){
   $('connection').textContent='● LIVE STATE · history selection separate';
   $('connection').className='good';
   renderCurrent();
+  renderColumnHeads();
   if(priorIndex!==last.sources.history?.state||(previous!==last.history_revision&&$('window').value==='live'))scheduleHistoryRefresh();
 }
 async function unlock(key){const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});if(!r.ok)throw Error('Invalid key');$('key').value='';await connect()}

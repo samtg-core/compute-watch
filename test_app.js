@@ -185,3 +185,8 @@ vm.runInContext(`last.current.resources = {a:{id:'host-a/gpu',device_id:'A'},b:{
 assert.deepEqual(elements.get('column-heads').children.map(e=>e.textContent),['A','B']);
 assert.deepEqual(timeline.children.map(row=>row.children.map(cell=>cell.children.length)),[[0,1],[1,0]]);
 assert.match(elements.get('history-status').textContent,/1 loaded events have no registered device mapping/);
+
+vm.runInContext(`last.current.resources.b.leases=[{status:'active',exclusive:true}];
+  last.sources['resource:host-b/gpu']={ok:true,checked:Date.now()/1000};
+  renderTimeline([])`,context);
+assert.match(elements.get('column-heads').children[1].children[0].textContent,/Now · 1 lease held/);

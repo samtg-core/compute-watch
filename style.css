@@ -15,3 +15,5 @@
   min-width: calc(var(--device-columns) * 14rem);
 }
 .device-history .heads h2 { color: var(--ink); overflow-wrap: anywhere; }
+
+.device-history .heads small { display: block; font-size: .78rem; font-weight: 400; }

@@ -252,3 +252,5 @@ Short benchmark cards display unavailable timings alongside the recorded results
 On the dashboard, **Retained history → Columns → All devices** shows devices side by side. Each row spans the same minute across columns, using Home’s event cards and stylesheet. Open `/#view=devices` to select this layout directly. History filters, paging and pause work in either layout. Events without a current registry mapping from resource to device are counted separately. Empty cells mean no matching event in the loaded page.
 
 Each device card shows the number of active registry leases held alongside gateway calls. Held leases include exclusive reservations and remain visible between calls.
+
+The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
