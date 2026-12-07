@@ -41,6 +41,8 @@ for(const r of resources){
  const sample=Date.parse(r.last_stats)/1000;
  card.append(safe('div',u.memory_used_mb==null?'Memory telemetry unavailable':(u.memory_used_mb/1024).toFixed(1)+' / '+(u.memory_total_mb/1024).toFixed(0)+' GiB reported','pool-value'));
  card.append(safe('div',(u.compute_pct==null?'Compute telemetry unknown':u.compute_pct+'% reported compute')+' · '+fresh+' · '+age(sample),'small'));
+ const held=(r.leases||[]).filter(l=>l.status==='active').length;
+ card.append(safe('div',registryCurrent(r)?held+' '+(held===1?'lease':'leases')+' held':'Held leases unknown · registry stale','small'));
  const rows=executions.filter(e=>e.resource_id===r.id),sources=journals.filter(([,v])=>(v.resource_ids||[]).includes(r.id));
  card.append(safe('div',sources.length?(freshness(sources[0][0],90)==='connected'?rows.filter(e=>e.state==='running').length+' running / '+rows.filter(e=>e.state==='queued').length+' queued · journal connected':'Current execution state unknown · journal '+freshness(sources[0][0],90)):'Inference journal not collected','small'));
  for(const image of imageQueues(r.id)){const c=image.state?.counts||{};card.append(safe('div',image.connected?'Image store · '+c.running+' running / '+(c.queued+c.admitting)+' waiting / '+c.publishing+' publishing':'Image-store state unknown · '+freshness(image.name,90),'small'))}

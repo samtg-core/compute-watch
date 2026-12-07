@@ -60,7 +60,7 @@ function renderDevices() {
     const leases = (r.leases || []).filter(l => l.status === 'active');
     const source = state.sources?.['resource:' + r.id];
     const fresh = source?.ok && now - source.checked < 60;
-    card.append(row('Active leases', fresh ? String(leases.length) : 'unknown · registry stale'));
+    card.append(row('Leases held', fresh ? String(leases.length) : 'unknown · registry stale'));
     const list = el('ul');
     for (const l of leases) {
       const li = el('li'); li.append(el('span', `${fresh ? '' : 'last observed · '}${who(l)} · ${size(l)}${l.priority && l.priority !== 'normal' ? ' · ' + l.priority : ''}`));

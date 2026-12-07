@@ -65,7 +65,7 @@ vm.runInContext('last='+JSON.stringify({sources:{
   'queue:host-b':{mode:'event_stream',ok:true,checked:now,source_id:'b',resource_ids:['host-b/gpu']},
   history:{state:'ready'}},current:{resources:{
     a:{id:'host-a/gpu',utilisation:{memory_used_mb:1024,memory_total_mb:8192},leases:[]},
-    b:{id:'host-b/gpu',utilisation:{memory_used_mb:2048,memory_total_mb:16384},leases:[]}},
+    b:{id:'host-b/gpu',utilisation:{memory_used_mb:2048,memory_total_mb:16384},leases:[{id:'exclusive',status:'active',memory_mb:null}]}},
     queues:{a:{source_id:'a',executions:{a:{resource_id:'host-a/gpu',state:'running'}}},
     b:{source_id:'b',executions:{b:{resource_id:'host-b/gpu',state:'queued'}}}}},runs:[]})+';',context);
 elements.get('resource-filter').value='';
@@ -76,6 +76,7 @@ elements.get('resource-filter').value='host-b/gpu';
 vm.runInContext('renderCurrent()',context);
 assert.equal(elements.get('compute-pools').children.length,1);
 assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='0 running / 1 queued'));
+assert.ok(elements.get('compute-pools').children[0].children.some(x=>x.textContent==='1 lease held'));
 vm.runInContext("last.sources['queue:host-b'].ok=false;renderCurrent()",context);
 assert.ok(elements.get('metrics').children[2].children.some(x=>x.textContent==='Unknown'));
 assert.ok(elements.get('compute-pools').children[0].children.some(x=>x.textContent.includes('coverage lost')));
