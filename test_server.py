@@ -3,6 +3,8 @@ import json
 import hashlib
 import hmac
 import sqlite3
+import tempfile
+from pathlib import Path
 import threading
 import time
 import unittest
@@ -66,6 +68,21 @@ class Tests(unittest.TestCase):
         self.assertIn('heartbeat',meta['title'])
         self.assertNotIn('resource_id',meta['metadata'])
         self.assertNotIn('PRIVATE',str(meta))
+
+    def test_archive_reader_preserves_snapshot_while_ingestion_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = s.history_store.connect(Path(directory)/'history.sqlite')
+            with patch.object(s,'HISTORY_DB',db):
+                try:
+                    with s.history_reader() as reader:
+                        self.assertIsNot(reader, db)
+                        self.assertEqual(reader.execute('select count(*) from history').fetchone()[0],0)
+                        s.history_store.put(db,dict(id='new',lane='plane',at=1,title='New event',detail=''))
+                        db.commit()
+                        self.assertEqual(reader.execute('select count(*) from history').fetchone()[0],0)
+                    self.assertEqual(s.history_result({})['events'][0]['id'],'new')
+                finally:
+                    db.close()
 
     def test_resource_and_heartbeat_query_parameters_reach_history(self):
         s.HISTORY_DB=s.history_store.connect(':memory:')

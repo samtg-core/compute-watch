@@ -192,7 +192,7 @@ Private state/, databases, logs and credentials stay ignored. Git publication
 uses repository-scoped ephemeral tokens from the Samcloud GitHub broker; no
 credential is stored in the remote URL or checkout.
 
-The timeline requests `archive_count=0` to skip counting the entire archive. The week and all-retained views also request `match_counts=0` and show the number loaded. The next-page cursor and filter choices still cover the selection. By default the API returns both exact lane totals and the archive count.
+The timeline requests `archive_count=0` to skip counting the entire archive. The week and all-retained views also request `match_counts=0` and show the number loaded. The next-page cursor and filter choices still cover the selection. By default the API returns both exact lane totals and the archive count. Each file-backed history request reads a consistent SQLite snapshot on its own connection while live events continue to be recorded.
 
 ### Eval runs
 
