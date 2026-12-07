@@ -1,5 +1,6 @@
 """Read-only patchwork viewer. No inference, dispatch, receipts or remediation."""
 import datetime as dt
+from contextlib import closing, contextmanager
 import atexit
 import base64
 import hashlib
@@ -808,6 +809,22 @@ def run_catalog():
         return []
 
 
+@contextmanager
+def history_reader():
+    with HISTORY_LOCK:
+        if HISTORY_DB is None:
+            yield None
+            return
+        filename = HISTORY_DB.execute('PRAGMA database_list').fetchone()[2]
+        if not filename:  # A private in-memory store has only one connection.
+            yield HISTORY_DB
+            return
+    with closing(sqlite3.connect(Path(filename).as_uri()+'?mode=ro', uri=True)) as reader:
+        reader.row_factory = sqlite3.Row
+        reader.execute('BEGIN')
+        yield reader
+
+
 def history_result(query):
     def value(name, default=None):
         return query.get(name,[default])[0]
@@ -815,11 +832,11 @@ def history_result(query):
     if before is not None and (not isinstance(before,list) or len(before)!=2 or
                               type(before[0]) not in (int,float) or not isinstance(before[1],str)):
         raise ValueError('Invalid cursor')
-    with HISTORY_LOCK:
-        if HISTORY_DB is None:
+    with history_reader() as reader:
+        if reader is None:
             return {'events':[],'more':False,'counts':{},'services':[],'resources':[],
                     'coverage':{'note':'History index unavailable'}}
-        return history_store.query(HISTORY_DB,start=float(value('start',0)),
+        return history_store.query(reader,start=float(value('start',0)),
             end=float(value('end',time.time())),limit=int(value('limit',300)),before=before,
             service=value('service'),actor=value('actor'),thread=value('thread'),resource=value('resource'),
             capacity=value('capacity')=='1',heartbeats=value('heartbeats')=='1',
