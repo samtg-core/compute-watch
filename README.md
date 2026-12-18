@@ -254,3 +254,15 @@ On the dashboard, **Retained history → Columns → All devices** shows devices
 Each device card shows the number of active registry leases held alongside gateway calls. Held leases include exclusive reservations and remain visible between calls.
 
 The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
+
+### Unscored provider controls
+
+Register a separate manifest with run_type `provider-control`, benchmark_id,
+host, label and ledger directory. The operator atomically replaces control.json
+there with a control object and its sha256 over Python sorted JSON. The schema is
+`provider-control/1`. The id and host must match the manifest. Use Unix seconds
+for observed. See provider_controls.py for the numeric field allowlist. Only
+released rows with a receipt SHA-256 and boolean exact result persist as terminal
+measurements. Refresh other observations within 120 seconds. These are local
+operator measurements. The digest checks consistency, not publisher identity.
+They never affect suite totals or verify a remote upload.

@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 
 
 def register(state, lane):
-    reported = lane.get('run_type') in ('short-benchmark', 'qualification')
+    reported = lane.get('run_type') in ('short-benchmark', 'qualification', 'provider-control')
     required = ('label', 'host', 'ledger', 'benchmark_id') if reported else (
         'label', 'host', 'attempt', 'cases', 'ledger', 'sample', 'controller')
     if any(not isinstance(lane.get(key), str) or not lane[key] for key in required):
