@@ -261,8 +261,15 @@ Register a separate manifest with run_type `provider-control`, benchmark_id,
 host, label and ledger directory. The operator atomically replaces control.json
 there with a control object and its sha256 over Python sorted JSON. The schema is
 `provider-control/1`. The id and host must match the manifest. Use Unix seconds
-for observed. See provider_controls.py for the numeric field allowlist. Only
-released rows with a receipt SHA-256 and boolean exact result persist as terminal
-measurements. Refresh other observations within 120 seconds. These are local
-operator measurements. The digest checks consistency, not publisher identity.
-They never affect suite totals or verify a remote upload.
+for observed. See provider_controls.py for the numeric field allowlist. Released
+answer rows require a receipt SHA-256 and boolean exact result.
+
+For a fixed-length engine benchmark set `measurement` to `throughput` and omit
+`exact`. Stages include loading and running. After confirming release, publish
+the receipt SHA-256, positive integer prompt_tokens and generated counts, and
+positive prefill_tps and decode_tps. The viewer returns throughput_receipt so
+older clients cannot interpret missing grades as wrong answers.
+
+Refresh live observations within 120 seconds. These local measurements stay
+outside suite totals. The digest checks consistency. Publisher identity and
+remote uploads require separate verification.

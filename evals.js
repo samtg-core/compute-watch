@@ -11,7 +11,8 @@ function card(run) {
   const article = node('article', '', 'pool');
   article.append(node('span', run.host, 'eyebrow'), node('h2', run.label));
   if (run.run_type === 'provider-control') {
-    article.append(node('span', 'Provider control · ' + run.state, 'badge'));
+    const throughput = run.measurement === 'throughput';
+    article.append(node('span', (throughput ? 'Raw speed · ' : 'Provider control · ') + run.state, 'badge'));
     const number = n => n.toLocaleString('en-US', {maximumFractionDigits: 2});
     const line = entries => {
       const parts = entries.filter(([n]) => Number.isFinite(n)).map(([n, tag]) => number(n) + ' ' + tag);
@@ -22,7 +23,10 @@ function card(run) {
     line([[run.generated, 'generated'], [run.decode_tps, 'output tok/s']]);
     line([[run.peak_gib, 'GiB peak footprint'], [run.reserved_gib, 'GiB reserved']]);
     line([[run.queue_s, 's queued'], [run.service_s, 's running'], [run.idle_s, 's to release']]);
-    if (run.receipt) article.append(node('p', (run.exact ? 'Exact answer' : 'Answer mismatch') +
+    if (throughput && run.throughput_receipt) {
+      article.append(node('p', 'No answer graded · lease released · receipt ' + run.throughput_receipt.slice(0, 12)));
+    }
+    if (!throughput && run.receipt) article.append(node('p', (run.exact ? 'Exact answer' : 'Answer mismatch') +
       ' · lease released · receipt ' + run.receipt.slice(0, 12)));
     if (Number.isFinite(run.observed)) article.append(node('small',
       'Local observation · ' + new Date(run.observed * 1000).toLocaleString()));

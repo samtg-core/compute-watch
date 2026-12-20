@@ -28,3 +28,23 @@ class Controls(unittest.TestCase):
                 self.assertEqual(read()['state'],'unavailable')
             put(state='released',observed=800,receipt='a'*64,exact=False)
             self.assertIs(read()['exact'],False)
+
+            valid = dict(state='released', observed=800, receipt='b'*64,
+                         measurement='throughput', prompt_tokens=4096, generated=256,
+                         prefill_tps=20.1, decode_tps=11.0)
+            put(**valid)
+            seen = read()
+            self.assertEqual(seen['throughput_receipt'],'b'*64)
+            self.assertNotIn('receipt',seen)
+            self.assertNotIn('exact',seen)
+            for bad in (dict(exact=False),dict(receipt='no'),dict(measurement='other'),
+                        dict(generated=0),dict(prompt_tokens=0.5),dict(decode_tps=None),
+                        dict(prefill_tps=-1),dict(prefill_tps=0),dict(observed=1040)):
+                put(**{**valid,**bad})
+                self.assertEqual(read()['state'],'unavailable')
+            put(state='running',measurement='throughput')
+            self.assertEqual(read()['state'],'running')
+            put(state='running',measurement='throughput',observed=800)
+            self.assertEqual(read()['state'],'stale')
+            put(state='running')
+            self.assertEqual(read()['state'],'unavailable')
