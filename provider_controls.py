@@ -55,7 +55,7 @@ def project(config, now):
                 if type(body['exact']) is not bool:
                     return row
                 out.update(receipt=body['receipt'],exact=body['exact'])
-        elif now-at > 120:
+        elif state != 'failed' and now-at > 120:
             return dict(row, observed=at, state='stale')
         return dict(row, **out, state=state)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):

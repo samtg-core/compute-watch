@@ -26,6 +26,13 @@ class Controls(unittest.TestCase):
             for bad in (dict(state='released'),dict(generated=-1),dict(host='other'),dict(observed=2000)):
                 put(**bad)
                 self.assertEqual(read()['state'],'unavailable')
+            for mode in ('answer', 'throughput'):
+                put(state='failed', measurement=mode, observed=800)
+                failed=read()
+                self.assertEqual(failed['state'],'failed')
+                self.assertFalse({'receipt','throughput_receipt','exact','secret'} & failed.keys())
+                put(state='failed', measurement=mode, observed=1100)
+                self.assertEqual(read()['state'],'unavailable')
             put(state='released',observed=800,receipt='a'*64,exact=False)
             self.assertIs(read()['exact'],False)
 

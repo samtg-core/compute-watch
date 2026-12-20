@@ -270,6 +270,8 @@ the receipt SHA-256, positive integer prompt_tokens and generated counts, and
 positive prefill_tps and decode_tps. The viewer returns throughput_receipt so
 older clients cannot interpret missing grades as wrong answers.
 
-Refresh live observations within 120 seconds. These local measurements stay
+Refresh live observations within 120 seconds. A failed trial keeps its
+failure state after this window. Failure alone supplies neither a grade nor
+evidence of lease release. These local measurements stay
 outside suite totals. The digest checks consistency. Publisher identity and
 remote uploads require separate verification.
