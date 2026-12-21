@@ -4,7 +4,43 @@ Read-only visibility across registered compute pools, agent observations and
 committed workload history. The viewer never dispatches work, acknowledges agent
 delivery, changes leases or repairs a service.
 
-Source: https://github.com/samtg-core/compute-watch (private).
+Compute Watch is the top layer of [samcloud](https://github.com/samtg-core/samcloud).
+It is a small standard-library Python service that reads what the plane and its
+hosts already publish and shows it in one place. The layers below it are the
+plane itself, the model services that serve inference through the compute queue,
+the evals that measure them and the containers the agents run in. Their
+repositories are being published alongside this one.
+
+## What it reads
+
+Every source is read-only. Each one has its own cursor and freshness, and a
+source that can't be read shows as unknown coverage rather than zero work.
+
+| Source | What it carries | How it is read |
+| --- | --- | --- |
+| Plane event stream | lease and registry events: granted, queued, renewed, released, rolled over | `GET {api}/events`, a long-lived stream with the deployment's scoped header file |
+| Resource registry | gpu and compute resources: reported memory, claims, active leases | polled every 15 s from the same API |
+| Agent rails | each agent's wakes, deliveries and turns | `readers/rail-event-stream.py` over the deployment's SSH route (Linux inotify) |
+| Model-service queues | queued, admitted, running and finished inference calls | `readers/queue-event-stream.py` over SSH (macOS/BSD kqueue, committed cursors) |
+| Image-service job stores | image jobs, store debt and delivery state | `image_store.py` over SSH; allowlisted IDs and states only |
+| Host samples (optional) | memory pressure and swap per machine | a JSON-lines sample log on each host |
+| Eval ledgers (optional) | suite progress, scores and provider samples, for `/evals` | published ledger directories checked against their upload receipts |
+
+Prompts, tool contents, comment bodies, image bytes and credentials never cross
+a reader's boundary.
+
+## Quick start
+
+To see the interface with synthetic data and no fleet:
+
+    python3 diagnostics/preview-dashboard.py
+
+Then open http://127.0.0.1:18846 and sign in with the key it prints. It is a
+test-only key, and the preview starts no remote readers.
+
+To watch a real plane, copy `config.example.json` to a private path outside
+this checkout, fill it in (see "Configuration and running" below), and run
+`OBSERVATORY_CONFIG=/path/to/compute-watch.json python3 server.py`.
 
 ## What the view means
 
