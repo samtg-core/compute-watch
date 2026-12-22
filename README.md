@@ -290,3 +290,7 @@ On the dashboard, **Retained history → Columns → All devices** shows devices
 Each device card shows the number of active registry leases held alongside gateway calls. Held leases include exclusive reservations and remain visible between calls.
 
 The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
+
+## License
+
+Apache-2.0, the same as samcloud. See [LICENSE](LICENSE).
