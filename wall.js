@@ -32,6 +32,15 @@ function executionsFor(resource) {
   }
   return rows;
 }
+// A model-service reader reports turns: one row per turn, with its call count. Journal rows carry no turn.
+function turnText(x) {
+  if (x.turn == null) return '';
+  return [`turn ${x.turn}`, x.calls == null ? null : `${x.calls} call${x.calls === 1 ? '' : 's'}`,
+    x.delivered == null ? null : x.calls_seen < x.calls ? `${x.delivered} of last ${x.calls_seen} delivered` : `${x.delivered} delivered`,
+    x.purpose && x.purpose !== 'foreground' ? x.purpose : null,
+    x.lease_id ? 'lease ' + String(x.lease_id).slice(-6) : null].filter(Boolean).join(' · ');
+}
+function sinceCall(x, now) { return x.latest_accepted == null ? '' : ' · last call ' + ago(now - x.latest_accepted); }
 function hostFor(resource) {
   const hosts = state?.current?.hosts || {};
   return Object.values(hosts).find(h => (h.resource_ids || []).includes(resource));
@@ -76,7 +85,11 @@ function renderDevices() {
       const li = el('li'); li.append(el('span', `waiting #${q.position ?? q.queue_position ?? '?'} · ${who(q)} · ${size(q)}${q.priority && q.priority !== 'normal' ? ' · ' + q.priority : ''}`, 'warn'));
       li.append(el('span', ago(now - (ts(q.created_at) || now)))); list.append(li);
     }
-    for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + [x.owner || 'unknown', x.model].filter(Boolean).join(' · '), 'ok')); li.append(el('span', 'running')); list.append(li); }
+    for (const x of running) { const li = el('li'); li.append(el('span', '▶ ' + [x.owner || 'unknown', x.model, turnText(x)].filter(Boolean).join(' · '), 'ok')); li.append(el('span', 'running' + sinceCall(x, now))); list.append(li); }
+    for (const x of (ex || []).filter(x => x.state === 'held' || (x.turn != null && x.state === 'uncertain'))) {
+      const li = el('li'); li.append(el('span', '⏸ ' + [x.owner || 'unknown', x.model, turnText(x)].filter(Boolean).join(' · '), x.state === 'held' ? '' : 'warn'));
+      li.append(el('span', (x.state === 'held' ? 'between calls' : 'state unknown') + sinceCall(x, now))); list.append(li);
+    }
     if (queued.length) {
       const counts = Object.create(null);
       for (const x of queued) {

@@ -22,6 +22,7 @@ source that can't be read shows as unknown coverage rather than zero work.
 | Resource registry | gpu and compute resources: reported memory, claims, active leases | polled every 15 s from the same API |
 | Agent rails | each agent's wakes, deliveries and turns | `readers/rail-event-stream.py` over the deployment's SSH route (Linux inotify) |
 | Model-service queues | queued, admitted, running and finished inference calls | `readers/queue-event-stream.py` over SSH (macOS/BSD kqueue, committed cursors) |
+| Model-service readers | each open turn of a service that keeps its own journal: seat, model, state, calls and lease | the service's own read-only reader, run over SSH every 30 s; allowlisted metadata only |
 | Image-service job stores | image jobs, store debt and delivery state | `image_store.py` over SSH; allowlisted IDs and states only |
 | Host samples (optional) | memory pressure and swap per machine | a JSON-lines sample log on each host |
 | Eval ledgers (optional) | suite progress, scores and provider samples, for `/evals` | published ledger directories checked against their upload receipts |
@@ -136,6 +137,16 @@ Config fields:
   default to `kind: "model-journal"`; their cursors/identities are unchanged.
   Image source identity derives from kind/route/path; never reuse a model source's
   `source_id`. Add private fleet paths only to deployment JSON, not Git.
+- A queue entry with `kind: "model-service-reader"` reads a model service that
+  ships its own reader script, for a service whose calls are not in a model
+  journal. It needs name, route, service_id, exactly one resource_id in
+  `resource_ids`, `reader` (the script's path on the host, as the route's
+  account resolves it) and `tail` (the reader's `--tail` size, 1 to 1000).
+  Optional `interval` is the seconds between reads (5 to 60, default 30),
+  `timeout` the hard limit for one read (at most the interval, default 12) and
+  `python` the remote interpreter (default `python3`). Source identity derives
+  from kind, route and service_id, so a new reader path keeps its row. See
+  "Model-service readers" below.
 - source_id on a queue entry is optional and preserves a pre-existing cursor
   namespace during deployment migration. For new readers, identity derives from
   route plus journal path. Do not reuse an ID for a different journal.
@@ -186,6 +197,48 @@ Later history entries are labelled snapshot observations at observation time;
 intermediate states may be missed. Sampler-only timestamp updates are not new
 lifecycle events. Heartbeats establish transport coverage, not new work or GPU
 activity. Image observation archives replay idempotently into retained history.
+
+### Model-service readers
+
+A model service that keeps its own journal can ship a read-only reader that
+prints one JSON object. A `model-service-reader` queue entry runs
+`<python> -IBS <reader> --tail <tail>` through the same SSH helper: one read
+per source per interval, on one thread, so reads for a source never overlap,
+and a read that passes its timeout is stopped. The viewer sends no code and
+writes nothing on the host.
+
+The document needs `as_of` and a `calls` list. Each call needs `id`, `seq`
+(its turn), `status`, `turn_state` and `seat`. `attempt`, `delivered`, `model`,
+`purpose`, `lease`, `grant` and `accepted` are kept when well formed. Top-level
+`accepting`, `totals` and the lease and state of each `claims` row are kept.
+Every other field is ignored and never stored. A `service` or `resource` that
+differs from the entry's is refused, as is output over 4 MiB or 5000 calls.
+
+Calls fold into one row per turn in the same `current.queues[source_id].executions`
+map a model journal fills, keyed `turn-<seq>`, with `queue_kind: "model"`:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `running` while a call runs, `queued` while one waits for capacity, `held` when the turn is open with no call waiting or running, `complete`, `failed` or `cancelled` when it ended, `uncertain` for a state this viewer does not know |
+| `owner`, `model`, `purpose` | the seat, and the model and purpose (`foreground` or `compaction`) of the latest call |
+| `calls`, `calls_seen`, `delivered` | calls in the turn by attempt number, calls present in the reader's tail, and how many of those were delivered |
+| `lease_id`, `grant_id`, `resource_id` | the latest call's lease and grant, and the entry's resource |
+| `first_accepted`, `latest_accepted` | accepted time of the earliest call in the tail and of the latest call, Unix seconds |
+| `turn`, `turn_state`, `call_state` | the turn number and the service's own words for the turn and its latest call |
+
+The pages count these rows with journal calls: `running` and `queued` turns
+join the gateway call counts for their resource. The wall also lists each
+running, held and unknown-state turn with its call count, delivered count,
+purpose and lease. `/api/wall` and `/api/dashboard` carry open turns only;
+`/api/state` also carries the finished turns still in the reader's tail.
+
+The source row `queue:<name>` has `mode: "poll"`, `ok`, `checked` (the last
+attempt) and `sample` (the reader's `as_of`). A failed, late, malformed or
+mismatched read sets `ok` false with an `error`, keeps the last good `sample`
+and rows, and the pages show that resource's calls as unknown, not zero. The
+error is a fixed phrase or an exception type, never reader output. These are
+samples: a state between two reads can be missed, and a read writes nothing to
+retained history.
 
 History is retained in a private WAL SQLite index, independently of bounded live
 cards. Raw metadata JSONL archives are retained too. Import offsets are bound to
@@ -280,9 +333,9 @@ in flight and retries a failed refresh. These snapshots carry live inference
 rows. The full observation API and retained history keep completed rows.
 The wall reports active registry leases separately from sampled device memory.
 Expired reservations still awaiting settlement appear as unsettled on the wall.
-Gateway call counts cover model journals only. Direct model traffic may occupy a
-leased device without a gateway call. The wall shows an unknown count when its
-model journal is unavailable.
+Gateway call counts cover model journals and model-service readers only. Direct model traffic may occupy a
+leased device without a gateway call. The wall shows an unknown count when a
+model journal or reader for the device is unavailable.
 Short benchmark cards display unavailable timings alongside the recorded results.
 
 On the dashboard, **Retained history → Columns → All devices** shows devices side by side. Each row spans the same minute across columns, using Home’s event cards and stylesheet. Open `/#view=devices` to select this layout directly. History filters, paging and pause work in either layout. Events without a current registry mapping from resource to device are counted separately. Empty cells mean no matching event in the loaded page.
