@@ -472,7 +472,7 @@ class Tests(unittest.TestCase):
         s.queue_event({'event':{'kind':'execution','execution_id':'call','grant_id':'g','owner':'creative',
             'model':'text','reason':None,'state':'complete','seq':31,'at':time.time()-10*86400}},'source')
         ids={row['id'] for row in s.snapshot()['events']}
-        self.assertEqual(ids,{'plane:now','model:queue/source/30','model:queue/source/31'})
+        self.assertEqual(ids,{'plane:now','model:queue/source/30'})  # the old call is history only
         self.assertEqual(s.CURRENT['queues']['source']['last_event_seq'],31)  # every event is still folded
 
     def test_a_baseline_does_not_reload_every_finished_call(self):
