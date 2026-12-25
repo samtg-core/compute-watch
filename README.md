@@ -266,6 +266,7 @@ Core checks:
 
     python3 -m unittest test_history test_server test_readers test_image_store test_image_server test_changelog_fragments -q
     node test_app.js
+    node test_utilisation.js
 
 The synthetic loopback preview is diagnostics/preview-dashboard.py. It starts no
 remote readers. Other diagnostics characterize pinned external services code and
@@ -347,6 +348,38 @@ On the dashboard, **Retained history → Columns → All devices** shows devices
 Each device card shows the number of active registry leases held alongside gateway calls. Held leases include exclusive reservations and remain visible between calls.
 
 The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
+
+### Utilisation over time
+
+Open `/utilisation` with the viewer key. Each track is one registry resource,
+and each bar is the memory its leases reserved in that stretch of time, stacked
+by lane: the lease's service, or its holder when it named no service. The
+default window is last night, 18:00 to 08:00 local time. The window control
+also offers 6, 12 and 24 hours, 3 days and 7 days, and Earlier and Later step
+back and forward by one window. Device and Lane filter the tracks. Selecting a
+track lists that device's lanes, one row each, with every lease as a bar: its
+model, size, holder and times are in the bar's tooltip.
+
+The page reads the private `GET /api/utilisation?start=&end=&buckets=` (Unix
+seconds; at most 40 days and 720 buckets, never finer than one minute). It is
+built from data the viewer already retains, and it has these limits:
+
+- It shows reserved memory from the registry's lease events, not measured
+  memory use and not gateway calls. A lease is reserved capacity, not proof of
+  work. The scale is the device's reported memory when the registry has it,
+  and the window's own peak when it doesn't.
+- A lease with no end event is drawn as held only up to its last event, unless
+  a registry read under 90 seconds old still lists it as active. After that it
+  is "lease end not observed" for at most six hours: unknown, neither held nor
+  free.
+- A stretch with no `resource.stats` tick from any resource is drawn as not
+  observed, because the plane stream was not being read. It is never drawn as
+  idle. A thin mark under a bar means that one host sent no tick in that
+  stretch while others did.
+- Ticks are kept per resource and minute in a small `resource_ticks` table,
+  filled as events arrive and, once, from `plane-events.jsonl` at startup.
+- More than eight lanes on a page reuse colours; the legend under each track
+  and the tooltips name them.
 
 ### Unscored provider controls
 

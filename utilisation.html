@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compute utilisation</title><link rel="stylesheet" href="/utilisation.css"></head><body>
+<form id="login" hidden><label>Private viewer key <input id="key" type="password" autocomplete="current-password" required></label><button>Unlock</button><span id="login-error"></span></form>
+<main id="page" hidden>
+<header><h1>Utilisation</h1><div id="status" role="status">Loading…</div></header>
+<div class="bar">
+<label>Window <select id="span"><option value="6">6 hours</option><option value="12">12 hours</option><option value="night" selected>Last night</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
+<button id="older" type="button">◀ Earlier</button><button id="newer" type="button">Later ▶</button><button id="latest" type="button">Now</button>
+<label>Device <select id="device"><option value="">All devices</option></select></label>
+<label>Lane <select id="lane"><option value="">All lanes</option></select></label>
+<span id="range"></span>
+</div>
+<p class="key"><span class="swatch held"></span> reserved by a lease <span class="swatch unknown"></span> lease end not observed <span class="swatch gap"></span> not observed <span class="swatch wait"></span> a lease waiting</p>
+<section id="tracks" aria-label="Reserved memory per device over time"></section>
+<section id="detail" aria-label="Lanes of the selected device" hidden></section>
+<footer>Each track is one device: the share of its memory reserved by leases, from the registry's own lease events. A lease is reserved capacity, not proof of work, and this view does not show measured memory or gateway calls. Hatched time was not observed and is unknown, not idle. Select a device for its lanes. Read-only. The dashboard is at <a href="/">/</a>, the wall at <a href="/wall">/wall</a>.</footer>
+</main>
+<script src="/utilisation.js"></script></body></html>

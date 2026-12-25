@@ -970,6 +970,37 @@ def history_result(query):
             archive_count=value('archive_count')!='0', match_counts=value('match_counts')!='0')
 
 
+def utilisation_result(query):
+    def value(name, default=None):
+        return query.get(name,[default])[0]
+    now=time.time()
+    end=float(value('end',now)); start=float(value('start',end-12*3600))
+    with LOCK:
+        resources={k:dict(v) for k,v in CURRENT.get('resources',{}).items()}
+        fresh={k for k in resources if SOURCES.get('resource:'+k,{}).get('ok')
+               and now-SOURCES['resource:'+k].get('checked',0)<90}
+    # Only a fresh registry read can say a lease is still held now.
+    active=[lease['id'] for k in fresh for lease in resources[k].get('leases',[])]
+    with history_reader() as reader:
+        if reader is None:
+            raise OSError('History index unavailable')
+        result=history_store.utilisation(reader,start=start,end=end,
+            buckets=int(value('buckets',120)),active=active,now=now)
+    known={row['resource_id'] for row in result['resources']}
+    for rid in sorted(set(resources)-known):
+        result['resources'].append({'resource_id':rid,'spans':[],'spans_omitted':0,'services':{},
+            'reserved':[0.0]*result['range']['buckets'],'unknown':[0.0]*result['range']['buckets'],
+            'waiting':[0]*result['range']['buckets'],'reporting':[0]*result['range']['buckets']})
+    for row in result['resources']:
+        live=resources.get(row['resource_id'],{})
+        total=(live.get('utilisation') or {}).get('memory_total_mb')
+        row['device_id']=live.get('device_id')
+        row['memory_total_mb']=total if type(total) in (int,float) and total>0 else None
+        row['registry_fresh']=row['resource_id'] in fresh
+    result['resources'].sort(key=lambda r:r['resource_id'])
+    return result
+
+
 def backfill_history():
     global HISTORY_REVISION
     db=history_store.connect(STATE/'history.sqlite')
@@ -979,6 +1010,7 @@ def backfill_history():
         history_store.import_archives(db,[STATE/name for name in (
             'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl','image-store-events.jsonl')])
         history_store.fold_lease_archive(db,STATE/'plane-events.jsonl')
+        history_store.fold_tick_archive(db,STATE/'plane-events.jsonl')
         with LOCK:
             SOURCES['history']={'ok':True,'state':'ready','checked':time.time(),'sample':time.time(),
                 'note':'Indexed retained event archives; old missing identifiers remain unknown'}
@@ -1046,6 +1078,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,result)
             except (ValueError,TypeError,OverflowError):
                 return self.send(400,{'error':'Invalid history query'})
+        if path.path == '/api/utilisation':
+            if not self.allowed():return self.send(401,{'error':'unlock required'})
+            try:
+                return self.send(200,utilisation_result(parse_qs(path.query)))
+            except (ValueError,TypeError,OverflowError):
+                return self.send(400,{'error':'Invalid utilisation query'})
+            except OSError:
+                return self.send(503,{'error':'History index unavailable'})
         if self.path == '/health':
             return self.send(200, {'viewer': 'up', 'note': 'Not a statement about observed systems'})
         if self.path == '/api/evals':
@@ -1087,10 +1127,13 @@ class Handler(BaseHTTPRequestHandler):
         files.update({'/evals': ('evals.html', 'text/html; charset=utf-8'),
                       '/evals.js': ('evals.js', 'text/javascript'),
                       '/wall': ('wall.html', 'text/html; charset=utf-8'),
-                      '/wall.js': ('wall.js', 'text/javascript')})
-        if self.path not in files:
+                      '/wall.js': ('wall.js', 'text/javascript'),
+                      '/utilisation': ('utilisation.html', 'text/html; charset=utf-8'),
+                      '/utilisation.js': ('utilisation.js', 'text/javascript'),
+                      '/utilisation.css': ('utilisation.css', 'text/css')})
+        if path.path not in files:
             return self.send(404, {})
-        name, kind = files[self.path]
+        name, kind = files[path.path]
         self.send(200, (HERE/name).read_bytes(), kind)
 
 def main():

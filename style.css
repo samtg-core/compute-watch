@@ -5,7 +5,7 @@
 
 #image-jobs .pool{margin:12px 0}#image-jobs h2{font:16px system-ui;color:var(--ink);margin-bottom:0}
 
-.eval-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;align-items:start}.eval-grid h2{font-size:20px;margin:4px 0 12px}.eval-grid summary{cursor:pointer}.eval-grid small{color:var(--muted)}a[href="/evals"],a[href="/"]{color:var(--green)}
+.eval-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;align-items:start}.eval-grid h2{font-size:20px;margin:4px 0 12px}.eval-grid summary{cursor:pointer}.eval-grid small{color:var(--muted)}a[href="/evals"],a[href="/utilisation"],a[href="/"]{color:var(--green)}
 
 #eval-controls{padding:0 24px}#eval-controls[hidden]{display:none}#eval-controls label{display:flex;gap:8px;align-items:center}#eval-controls input{max-width:100%}
 

@@ -44,6 +44,8 @@ def connect(path):
             id TEXT PRIMARY KEY, block TEXT NOT NULL, kind TEXT, at REAL, lease_id TEXT,
             service_id TEXT, resource_id TEXT, memory_mb REAL, holder TEXT);
         CREATE INDEX IF NOT EXISTS lease_events_block ON lease_events(block, at);
+        CREATE TABLE IF NOT EXISTS resource_ticks (
+            resource_id TEXT NOT NULL, minute INTEGER NOT NULL, PRIMARY KEY(resource_id, minute)) WITHOUT ROWID;
     ''')
     if 'model' not in {row['name'] for row in db.execute('PRAGMA table_info(lease_events)')}:
         db.execute('ALTER TABLE lease_events ADD COLUMN model TEXT')
@@ -58,6 +60,8 @@ def put(db, row):
         row.get('kind', 'event'), json.dumps(meta)))
     if row.get('kind') in LEASE_KINDS:
         fold_lease(db, row['id'], row['kind'], row['at'], meta)
+    if row.get('kind') == 'resource.stats':
+        put_tick(db, meta.get('resource_id'), row['at'])
 
 
 # A lease reads as one row in the feed: opened by its grant, renewals folded in,
@@ -334,3 +338,171 @@ def query(db, *, start=0, end=None, limit=300, before=None, service=None,
             'coverage': {'first': bounds[0], 'last': bounds[1], 'indexed_events': indexed_events,
                          'note': 'All retained metadata, not all time or complete fleet coverage'},
             'range': {'start': start, 'end': end}}
+
+
+# Utilisation over time, from what is already retained: lease events give what
+# was reserved and by whom, and the registry's resource.stats ticks say when a
+# host was reporting at all. A tick carries no numbers in this archive, so the
+# view shows reserved memory, not measured use. A minute with no tick from any
+# resource is a minute the plane stream was not read: unknown, never idle.
+def put_tick(db, resource, at):
+    if isinstance(resource, str) and resource and type(at) in (int, float) and math.isfinite(at):
+        db.execute('INSERT OR IGNORE INTO resource_ticks VALUES(?,?)', (resource, int(at // 60)))
+
+
+def fold_tick_archive(db, path, on_batch=None):
+    """Record ticks imported before the tick table existed. Resumable and idempotent."""
+    if not path.exists():
+        return
+    marker = 'tick-fold:' + str(path)
+    stat = path.stat()
+    old = db.execute('SELECT * FROM imports WHERE path=?', (marker,)).fetchone()
+    offset = old['offset'] if old and (old['device'], old['inode']) == (stat.st_dev, stat.st_ino) else 0
+    with path.open('rb') as stream:
+        stream.seek(offset)
+        pending = 0
+        while stream.tell() < stat.st_size:
+            raw = stream.readline()
+            if not raw.endswith(b'\n'):
+                break
+            if b'resource.stats' in raw:
+                row = archived(json.loads(raw))
+                if row and row['kind'] == 'resource.stats':
+                    put_tick(db, dimensions(row['metadata']).get('resource_id'), row['at'])
+                    pending += 1
+            offset = stream.tell()
+            if pending >= 2000:
+                db.execute('INSERT OR REPLACE INTO imports VALUES(?,?,?,?)',
+                           (marker, stat.st_dev, stat.st_ino, offset))
+                db.commit(); pending = 0
+                if on_batch:
+                    on_batch()
+    db.execute('INSERT OR REPLACE INTO imports VALUES(?,?,?,?)', (marker, stat.st_dev, stat.st_ino, offset))
+    db.commit()
+
+
+UNSEEN_LEASE_SECONDS = 6 * 3600
+
+
+def lease_spans(db, end, active=()):
+    """One span per lease from its own events up to `end`. A lease with no end
+    observed is held only as far as its last event, unless the registry lists
+    it as active now (`active`); after that its state is unknown."""
+    active = set(active)
+    leases, order, blocks = {}, [], {}
+    for e in db.execute('SELECT * FROM lease_events WHERE at<=? ORDER BY at, id', (end,)):
+        ident = e['lease_id']
+        span = leases.get(ident)
+        if span is None:
+            span = leases[ident] = {'lease_id': ident, 'resource_id': None, 'service_id': None,
+                                    'holder': None, 'model': None, 'memory_mb': None, 'queued': None,
+                                    'start': None, 'end': None, 'seen': e['at'], 'state': 'queued'}
+            order.append(ident)
+        for key in ('resource_id', 'service_id', 'holder', 'model'):
+            if span[key] is None and e[key] is not None:
+                span[key] = e[key]
+        if e['memory_mb'] is not None:
+            span['memory_mb'] = e['memory_mb']
+        span['seen'] = max(span['seen'], e['at'])
+        kind = e['kind']
+        if kind == 'lease.queued' and span['queued'] is None:
+            span['queued'] = e['at']
+        elif kind in ('lease.granted', 'lease.rolled_over') and span['start'] is None:
+            span['start'] = e['at']; span['end'] = None; span['state'] = 'held'
+            if kind == 'lease.rolled_over':
+                # The replacement takes over from the lease before it in the row.
+                previous = leases.get(blocks.get(e['block']))
+                if previous and previous is not span and previous['start'] is not None and previous['end'] is None:
+                    previous['end'] = e['at']; previous['state'] = 'rolled over'
+        elif kind in LEASE_ENDS and span['end'] is None:
+            span['end'] = e['at']; span['state'] = LEASE_ENDS[kind]
+        if span['start'] is not None:
+            blocks[e['block']] = ident
+    for span in leases.values():
+        span['open'] = span['end'] is None and span['lease_id'] in active
+    return [leases[i] for i in order]
+
+
+def utilisation(db, *, start, end, buckets=120, active=(), now=None):
+    now = time.time() if now is None else now
+    if not all(type(x) in (int, float) and math.isfinite(x) for x in (start, end)) or start >= end:
+        raise ValueError('Invalid time range')
+    if type(buckets) is not int or not 1 <= buckets <= 720:
+        raise ValueError('buckets must be 1..720')
+    if end - start > 40 * 86400:
+        raise ValueError('range must be 40 days or less')
+    width = max(60.0, (end - start) / buckets)
+    count = int(math.ceil((end - start) / width))
+    edge = min(end, now)
+
+    def overlap(a, b, index):
+        low = start + index * width
+        return max(0.0, min(b, low + width, edge) - max(a, low))
+
+    resources = {}
+    def track(resource):
+        return resources.setdefault(resource, {
+            'resource_id': resource, 'spans': [],
+            'reserved': [0.0] * count, 'unknown': [0.0] * count, 'waiting': [0] * count,
+            'services': {}, 'reporting': [0] * count})
+
+    for span in lease_spans(db, end, active):
+        resource = span['resource_id']
+        if not resource:
+            continue
+        held_from = span['start']
+        held_to = span['end'] if span['end'] is not None else (edge if span['open'] else span['seen'])
+        # A lease the registry no longer lists ended at a time this viewer did not
+        # see. A lease can't outlive its last renewal for long, so the unknown
+        # stretch is bounded; it is never drawn as held or as free.
+        unknown_to = (min(edge, span['seen'] + UNSEEN_LEASE_SECONDS)
+                      if span['end'] is None and not span['open'] and held_from is not None else None)
+        waited_to = held_from if held_from is not None else (span['end'] if span['end'] is not None else span['seen'])
+        if max(held_to or 0, unknown_to or 0, waited_to or 0) < start:
+            continue
+        row = track(resource)
+        memory = span['memory_mb'] or 0
+        name = span['service_id'] or span['holder'] or 'unattributed'
+        first = lambda t: max(0, min(count - 1, int((t - start) // width)))
+        if held_from is not None and held_to > start and held_from < edge:
+            per = row['services'].setdefault(name, [0.0] * count)
+            for i in range(first(held_from), first(held_to) + 1):
+                share = overlap(held_from, held_to, i) / width
+                row['reserved'][i] += memory * share; per[i] += memory * share
+            if unknown_to and unknown_to > max(held_to, start):
+                for i in range(first(held_to), first(unknown_to) + 1):
+                    row['unknown'][i] += memory * overlap(held_to, unknown_to, i) / width
+        if span['queued'] is not None and waited_to > start and span['queued'] < edge:
+            for i in range(first(span['queued']), first(min(waited_to, edge)) + 1):
+                if overlap(span['queued'], waited_to, i) > 0:
+                    row['waiting'][i] += 1
+        row['spans'].append({**{k: span[k] for k in ('lease_id', 'service_id', 'holder', 'model', 'memory_mb',
+                                                       'queued', 'start', 'end', 'seen', 'state', 'open')}})
+    first_minute, last_minute = int(start // 60), int(edge // 60)
+    plane = [0] * count
+    for resource, minute in db.execute(
+            'SELECT resource_id, minute FROM resource_ticks WHERE minute>=? AND minute<=?',
+            (first_minute, last_minute)):
+        i = int((minute * 60 - start) // width)
+        if 0 <= i < count:
+            plane[i] += 1
+            track(resource)['reporting'][i] += 1
+    minutes = [max(1, round(overlap(start, edge, i) / 60)) for i in range(count)]
+    ticks = db.execute('SELECT min(minute), max(minute) FROM resource_ticks').fetchone()
+    for row in resources.values():
+        row['reserved'] = [round(v, 1) for v in row['reserved']]
+        row['unknown'] = [round(v, 1) for v in row['unknown']]
+        row['services'] = {k: [round(v, 1) for v in vals] for k, vals in sorted(row['services'].items())}
+        # Share of each bucket's minutes with a tick from this host, 0..1.
+        row['reporting'] = [round(min(1.0, row['reporting'][i] / minutes[i]), 2) for i in range(count)]
+        row['spans'].sort(key=lambda s: (s['start'] if s['start'] is not None else s['queued'] or 0, s['lease_id']))
+        row['spans_omitted'] = max(0, len(row['spans']) - 1500)
+        row['spans'] = row['spans'][-1500:]
+    return {'range': {'start': start, 'end': end, 'bucket_seconds': width, 'buckets': count, 'now': now},
+            # False where no tick from any resource was read: the plane stream was not observed.
+            'observed': [bool(v) for v in plane],
+            'future': [start + i * width >= edge for i in range(count)],
+            'tick_coverage': {'first': ticks[0] * 60 if ticks[0] is not None else None,
+                              'last': ticks[1] * 60 + 60 if ticks[1] is not None else None},
+            'resources': sorted(resources.values(), key=lambda r: r['resource_id']),
+            'note': 'Reserved memory from lease events, not measured use. Unobserved time is unknown, not idle.'}
