@@ -6,6 +6,7 @@ state at all, because unknown is not the same as fine."""
 WAIT_SECONDS = 600        # a turn waiting this long behind another is worth showing
 QUIET_SECONDS = 1800      # an open rail turn with no event for this long
 SILENT_SECONDS = 600      # a holder between calls with none accepted for this long, while others wait
+OPEN_TURN_SECONDS = 86400 # an 'open' turn silent for longer is a holder that ended without closing it
 ERROR_RUN_SECONDS = 86400 # a run of errors older than this is history, not a state
 ERRORS_IN_A_ROW = 3       # rail turns that ended in error, one after another
 SOURCE_FRESH_SECONDS = 90
@@ -91,7 +92,7 @@ def rail_states(current, sources, now):
                           'count': errors, 'last_error_s': round(now - last_error)})
         progress = _number(row.get('progress'))
         if (str(row.get('turn_state') or '').startswith('turn open') and progress is not None
-                and now - progress >= QUIET_SECONDS):
+                and QUIET_SECONDS <= now - progress < OPEN_TURN_SECONDS):
             found.append({'kind': 'turn_open_no_event', 'level': 'info', 'seat': seat, 'thread': thread,
                           'quiet_s': round(now - progress), 'tools': row.get('tools')})
     return found

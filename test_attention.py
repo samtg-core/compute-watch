@@ -68,6 +68,8 @@ class AttentionTests(unittest.TestCase):
                                   'turn_state':'turn ended (see terminal status)','progress':NOW-60,'errors_in_a_row':5,'last_error_at':NOW-7200},
                 'creative@2620':{'seat':'creative','thread':'thread-2620','source':'rail:creative',
                                   'turn_state':'turn ended (see terminal status)','progress':NOW-60,'errors_in_a_row':4,'last_error_at':NOW-7*86400},
+                'creative@1793':{'seat':'creative','thread':'thread-1793','source':'rail:creative',
+                                  'turn_state':'turn open (inference state separate)','progress':NOW-56*86400,'tools':18},
                 'producer@1':{'seat':'producer','thread':'thread-1','source':'rail:producer',
                               'turn_state':'turn open (inference state separate)','progress':NOW-9000}}
         current,sources=world({},**agents)
