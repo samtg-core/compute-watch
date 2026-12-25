@@ -1007,10 +1007,12 @@ def backfill_history():
     with LOCK:
         SOURCES['history']={'ok':True,'state':'indexing','checked':time.time(),'sample':time.time()}
     try:
-        history_store.import_archives(db,[STATE/name for name in (
-            'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl','image-store-events.jsonl')])
+        # The folds read the plane archive themselves and take seconds. They go
+        # first so a long import of the other archives doesn't hold them back.
         history_store.fold_lease_archive(db,STATE/'plane-events.jsonl')
         history_store.fold_tick_archive(db,STATE/'plane-events.jsonl')
+        history_store.import_archives(db,[STATE/name for name in (
+            'plane-events.jsonl','rail-events.jsonl','queue-events.jsonl','image-store-events.jsonl')])
         with LOCK:
             SOURCES['history']={'ok':True,'state':'ready','checked':time.time(),'sample':time.time(),
                 'note':'Indexed retained event archives; old missing identifiers remain unknown'}

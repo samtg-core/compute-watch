@@ -76,6 +76,25 @@ class HistoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):h.utilisation(self.db,start=0,end=41*86400)
         with self.assertRaises(ValueError):h.utilisation(self.db,start=0,end=10,buckets=0)
 
+    def test_archive_import_resumes_after_the_volume_gets_a_new_device_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'plane-events.jsonl'
+            row={'kind':'plane_event','cursor':1,'observed_at':60.0,'event_type':'resource.stats',
+                 'title':'t','detail':'d','metadata':{'resource_id':'host/gpu'}}
+            path.write_text(json.dumps(row)+'\n')
+            h.import_archives(self.db,[path]);h.fold_tick_archive(self.db,path)
+            # A reboot: same file and inode, a different device number.
+            self.db.execute('UPDATE imports SET device=device+1');self.db.commit()
+            with path.open('a') as f:f.write(json.dumps({**row,'cursor':2,'observed_at':120.0})+'\n')
+            h.import_archives(self.db,[path]);h.fold_tick_archive(self.db,path)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM history").fetchone()[0],2)
+            offsets={r['path']:r['offset'] for r in self.db.execute('SELECT * FROM imports')}
+            self.assertEqual(set(offsets.values()),{path.stat().st_size})   # resumed, not restarted or refused
+            # A different file under the same name is still refused.
+            path.unlink();(Path(tmp)/'other').write_text('x');path.write_text(json.dumps(row)+'\n'+json.dumps(row)+'\n'+json.dumps(row)+'\n')
+            if path.stat().st_ino!=self.db.execute('SELECT inode FROM imports WHERE path=?',(str(path),)).fetchone()[0]:
+                with self.assertRaises(ValueError):h.import_archives(self.db,[path])
+
     def test_tick_archive_fold_is_resumable_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'plane-events.jsonl'
