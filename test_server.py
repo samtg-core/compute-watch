@@ -445,6 +445,43 @@ class Tests(unittest.TestCase):
         s.queue_event({'event':{**value,'seq':1,'state':'running'}},'source')
         self.assertEqual(s.CURRENT['queue']['executions']['call']['state'],'complete')
 
+    def test_queue_events_do_not_save_the_projection_one_by_one(self):
+        s.DB.execute('CREATE TABLE stream_cursors(source TEXT PRIMARY KEY,cursor INTEGER NOT NULL)')
+        s.PENDING_QUEUE_CURSORS.clear()
+        self.addCleanup(s.PENDING_QUEUE_CURSORS.clear)
+        tick={'kind':'capacity','at':time.time(),'state':'available','reason':None}
+        with patch.object(s,'save_projection',wraps=s.save_projection) as saved:
+            for seq in range(1,51):
+                s.queue_event({'event':{**tick,'seq':seq}},'source')
+                s.PENDING_QUEUE_CURSORS['journal']=seq  # as queue_events() records it
+            self.assertEqual(saved.call_count,0)
+            self.assertEqual(s.DB.execute('SELECT count(*) FROM stream_cursors').fetchone()[0],0)
+            self.assertEqual(s.checkpoint_queues(),1)
+            self.assertEqual(saved.call_count,1)
+        self.assertEqual(s.DB.execute('SELECT cursor FROM stream_cursors WHERE source=?',('journal',)).fetchone()[0],50)
+        stored=json.loads(s.DB.execute("SELECT value FROM state_projection WHERE key='queues'").fetchone()[0])
+        self.assertEqual(stored['source']['last_event_seq'],50)  # cursor and projection agree
+        self.assertEqual(s.checkpoint_queues(),0)  # nothing pending, nothing written
+
+    def test_finished_calls_leave_the_live_map_and_a_replay_cannot_revive_one(self):
+        value={'kind':'execution','grant_id':'grant','owner':'creative','model':'text',
+               'at':time.time(),'reason':None}
+        keep=s.QUEUE_FINISHED_KEPT
+        s.queue_event({'event':{**value,'seq':1,'execution_id':'live','state':'running'}},'source')
+        s.queue_event({'event':{**value,'seq':2,'execution_id':'waiting','state':'queued'}},'source')
+        for n in range(3*keep):
+            s.queue_event({'event':{**value,'seq':10+n,'execution_id':f'done-{n}','state':'complete'}},'source')
+        calls=s.CURRENT['queues']['source']['executions']
+        self.assertLessEqual(len(calls),2*keep)
+        self.assertEqual(calls['live']['state'],'running')    # open calls are never dropped
+        self.assertEqual(calls['waiting']['state'],'queued')
+        self.assertIn(f'done-{3*keep-1}',calls)               # the newest finished calls stay
+        self.assertNotIn('done-0',calls)
+        s.queue_event({'event':{**value,'seq':9,'execution_id':'done-0','state':'running'}},'source')
+        self.assertNotIn('done-0',calls)                      # an old event is a replay, not a new call
+        s.queue_event({'event':{**value,'seq':10+3*keep,'execution_id':'new','state':'running'}},'source')
+        self.assertEqual(calls['new']['state'],'running')
+
     def test_authenticated_sse_pushes_on_commit_without_browser_polling(self):
         from urllib.request import Request,urlopen
         from urllib.error import HTTPError
