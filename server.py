@@ -120,11 +120,18 @@ def checkpoint_queues():
         if not PENDING_QUEUE_CURSORS:
             return 0
         pending = dict(PENDING_QUEUE_CURSORS); PENDING_QUEUE_CURSORS.clear()
-        if 'queues' in CURRENT:
-            save_projection('queues')
-        for identity, seq in pending.items():
-            DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)', (identity, seq))
-        DB.commit()
+        try:
+            if 'queues' in CURRENT:
+                save_projection('queues')
+            for identity, seq in pending.items():
+                DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)', (identity, seq))
+            DB.commit()
+        except sqlite3.Error:
+            DB.rollback()
+            # Nothing was saved: the cursors stay pending for the next attempt.
+            for identity, seq in pending.items():
+                PENDING_QUEUE_CURSORS[identity] = max(seq, PENDING_QUEUE_CURSORS.get(identity, 0))
+            raise
         return len(pending)
 
 def queue_checkpoints():

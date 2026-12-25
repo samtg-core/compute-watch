@@ -463,6 +463,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(stored['source']['last_event_seq'],50)  # cursor and projection agree
         self.assertEqual(s.checkpoint_queues(),0)  # nothing pending, nothing written
 
+    def test_a_failed_checkpoint_keeps_its_cursors_pending(self):
+        s.PENDING_QUEUE_CURSORS.clear()
+        self.addCleanup(s.PENDING_QUEUE_CURSORS.clear)
+        s.PENDING_QUEUE_CURSORS.update(a=5,b=9)
+        with self.assertRaises(sqlite3.Error):  # no stream_cursors table: the write fails
+            s.checkpoint_queues()
+        self.assertEqual(s.PENDING_QUEUE_CURSORS,{'a':5,'b':9})
+        s.DB.execute('CREATE TABLE stream_cursors(source TEXT PRIMARY KEY,cursor INTEGER NOT NULL)')
+        self.assertEqual(s.checkpoint_queues(),2)
+        self.assertEqual(dict(s.DB.execute('SELECT source,cursor FROM stream_cursors').fetchall()),{'a':5,'b':9})
+
     def test_finished_calls_leave_the_live_map_and_a_replay_cannot_revive_one(self):
         value={'kind':'execution','grant_id':'grant','owner':'creative','model':'text',
                'at':time.time(),'reason':None}
