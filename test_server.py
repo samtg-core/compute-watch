@@ -475,6 +475,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(ids,{'plane:now','model:queue/source/30','model:queue/source/31'})
         self.assertEqual(s.CURRENT['queues']['source']['last_event_seq'],31)  # every event is still folded
 
+    def test_a_baseline_does_not_reload_every_finished_call(self):
+        keep=s.QUEUE_FINISHED_KEPT
+        requests=[{'id':f'done-{n}','state':'complete','owner':'creative','grant_id':'g'} for n in range(5*keep)]
+        requests+=[{'id':'live','state':'running','owner':'creative','grant_id':'g'}]
+        s.queue_baseline({'event_cursor':9,'observed_at':time.time(),'requests':requests},'source')
+        calls=s.CURRENT['queues']['source']['executions']
+        self.assertEqual(len(calls),keep+1)
+        self.assertEqual(calls['live']['state'],'running')
+        self.assertIn(f'done-{5*keep-1}',calls)  # the last listed are kept
+        self.assertNotIn('done-0',calls)
+
     def test_a_failed_checkpoint_keeps_its_cursors_pending(self):
         s.PENDING_QUEUE_CURSORS.clear()
         self.addCleanup(s.PENDING_QUEUE_CURSORS.clear)

@@ -152,10 +152,11 @@ def drop_finished(executions, keep=None):
     keep = QUEUE_FINISHED_KEPT if keep is None else keep
     if len(executions) <= 2 * keep:
         return 0
-    finished = sorted((row.get('seq', 0), key) for key, row in executions.items()
+    # Baseline rows carry no sequence; their order in the map stands in for it.
+    finished = sorted((row.get('seq', 0), place, key) for place, (key, row) in enumerate(executions.items())
                       if row.get('state') not in QUEUE_LIVE_STATES)
     extra = finished[:max(0, len(finished) - keep)]
-    for _, key in extra:
+    for _, _, key in extra:
         del executions[key]
     return len(extra)
 
@@ -165,6 +166,8 @@ def queue_baseline(row,source_id,service_id=None):
             'executions':{r['id']:{'state':r['state'],'owner':r['owner'],'grant_id':r['grant_id'],
                 'resource_id':r.get('resource'), 'model':r.get('model')} for r in row['requests']},
             'baseline_observed_at':row['observed_at']}
+        # A journal's baseline lists every call it still holds, finished or not.
+        drop_finished(state['executions'])
         CURRENT.setdefault('queues',{})[source_id]=state
         CURRENT['queue']=state  # compatibility only; the UI uses the source-separated map
         save_projection('queues');DB.commit()
