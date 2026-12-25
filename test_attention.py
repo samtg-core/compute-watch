@@ -32,14 +32,23 @@ class AttentionTests(unittest.TestCase):
         self.assertEqual(row['waiting_owners'],{'producer':2})
         self.assertEqual((row['holders'][0]['owner'],row['holders'][0]['last_call_s'],row['holders'][0]['open_s']),('deepseek',60,6600))
 
-    def test_a_silent_or_idle_or_unseen_holder_is_the_one_to_look_at(self):
+    def test_only_a_holder_with_no_call_for_ten_minutes_or_no_holder_is_marked(self):
         waiting={'turn-2':turn('queued','producer',1200,1200)}
-        silent=self.one({'turn-1':turn('running','deepseek',6600,900),**waiting})[0]
-        self.assertEqual(silent['level'],'attention')
-        idle=self.one({'turn-1':turn('held','deepseek',6600,30),**waiting})[0]
-        self.assertEqual((idle['level'],idle['holders'][0]['state']),('attention','held'))
+        long_call=self.one({'turn-1':turn('running','deepseek',6600,900),**waiting})[0]
+        self.assertEqual(long_call['level'],'info')        # one long call is being served, not silent
+        tool=self.one({'turn-1':turn('held','deepseek',6600,30),**waiting})[0]
+        self.assertEqual((tool['level'],tool['holders'][0]['state']),('info','held'))   # between calls, running a tool
+        idle=self.one({'turn-1':turn('held','deepseek',6600,900),**waiting})[0]
+        self.assertEqual(idle['level'],'attention')
+        unsure=self.one({'turn-1':turn('uncertain','deepseek',6600,900),**waiting})[0]
+        self.assertEqual(unsure['level'],'attention')
+        mixed=self.one({'turn-1':turn('held','deepseek',6600,900),'turn-0':turn('running','creative',99,50),**waiting})[0]
+        self.assertEqual(mixed['level'],'info')            # one holder still working is enough
         nobody=self.one(waiting)[0]
         self.assertEqual((nobody['level'],nobody['held_by'],nobody['holders']),('attention','nothing this viewer can see',[]))
+        tail=self.one({'turn-1':turn('running','deepseek',600,60,calls=400,calls_seen=20),**waiting})[0]
+        self.assertTrue(tail['holders'][0]['open_at_least'])
+        self.assertFalse(long_call['holders'][0]['open_at_least'])
 
     def test_nothing_is_claimed_from_a_stale_source_or_a_row_without_times(self):
         waiting={'turn-1':turn('running','deepseek',6600,900),'turn-2':turn('queued','producer',1200,1200)}
@@ -56,13 +65,16 @@ class AttentionTests(unittest.TestCase):
                                   'turn_state':'turn open (inference state separate)','progress':NOW-2400,'tools':3,
                                   'errors_in_a_row':0},
                 'creative@2618':{'seat':'creative','thread':'thread-2618','source':'rail:creative',
-                                  'turn_state':'turn ended (see terminal status)','progress':NOW-60,'errors_in_a_row':5},
+                                  'turn_state':'turn ended (see terminal status)','progress':NOW-60,'errors_in_a_row':5,'last_error_at':NOW-7200},
+                'creative@2620':{'seat':'creative','thread':'thread-2620','source':'rail:creative',
+                                  'turn_state':'turn ended (see terminal status)','progress':NOW-60,'errors_in_a_row':4,'last_error_at':NOW-7*86400},
                 'producer@1':{'seat':'producer','thread':'thread-1','source':'rail:producer',
                               'turn_state':'turn open (inference state separate)','progress':NOW-9000}}
         current,sources=world({},**agents)
         found=a.rail_states(current,sources,NOW)
         self.assertEqual([(x['kind'],x['level'],x['thread']) for x in found],
                          [('turn_open_no_event','info','thread-2615'),('turns_ending_in_error','attention','thread-2618')])
+        self.assertEqual(found[1]['last_error_s'],7200)  # last week's run on 2620 is not a state
         self.assertEqual(found[0]['quiet_s'],2400)   # producer's rail has no fresh source: not judged
 
 

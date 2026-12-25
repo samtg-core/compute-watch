@@ -5,7 +5,8 @@ state at all, because unknown is not the same as fine."""
 
 WAIT_SECONDS = 600        # a turn waiting this long behind another is worth showing
 QUIET_SECONDS = 1800      # an open rail turn with no event for this long
-SILENT_SECONDS = 600      # a holder with no call for this long, while others wait
+SILENT_SECONDS = 600      # a holder between calls with none accepted for this long, while others wait
+ERROR_RUN_SECONDS = 86400 # a run of errors older than this is history, not a state
 ERRORS_IN_A_ROW = 3       # rail turns that ended in error, one after another
 SOURCE_FRESH_SECONDS = 90
 
@@ -46,19 +47,26 @@ def waiting_behind(current, sources, now):
         for _, _, row in waiting:
             owner = row.get('owner') or 'unknown'
             owners[owner] = owners.get(owner, 0) + 1
-        # One turn holding while others wait is the queue working, as long as the
-        # holder keeps making calls. The case to look at is a holder that has gone
-        # quiet, is between calls, or can't be seen at all.
-        quiet = [row for _, _, row in holders
-                 if row.get('state') != 'running' or _number(row.get('latest_accepted')) is None
-                 or now - row['latest_accepted'] >= SILENT_SECONDS]
-        level = 'attention' if not holders or len(quiet) == len(holders) else 'info'
+        # One turn holding while others wait is the queue working. A running call
+        # is being served as far as this viewer can know, however long it takes:
+        # the row carries when a call was accepted and nothing about generation.
+        # A holder between calls is normal while it runs a tool. The case to look
+        # at is a holder that has made no call for a while, or no holder at all.
+        def quiet(row):
+            if row.get('state') == 'running':
+                return False
+            latest = _number(row.get('latest_accepted'))
+            return latest is None or now - latest >= SILENT_SECONDS
+        level = 'attention' if not holders or all(quiet(row) for _, _, row in holders) else 'info'
         found.append({
             'kind': 'waiting_behind_turn', 'level': level, 'resource_id': resource, 'waiting': len(waiting),
             'longest_wait_s': round(longest), 'waiting_owners': dict(sorted(owners.items())),
             'holders': [{'service_id': service, 'turn': row.get('turn'), 'owner': row.get('owner'),
                          'model': row.get('model'), 'state': row.get('state'), 'purpose': row.get('purpose'),
                          'calls': row.get('calls'),
+                         # The tail may not reach the turn's first call: then it has been open at least this long.
+                         'open_at_least': type(row.get('calls')) is int and type(row.get('calls_seen')) is int
+                                          and row['calls'] > row['calls_seen'],
                          'open_s': round(now - row['first_accepted']) if _number(row.get('first_accepted')) is not None else None,
                          'last_call_s': round(now - row['latest_accepted']) if _number(row.get('latest_accepted')) is not None else None}
                         for service, key, row in sorted(holders, key=lambda item: item[2].get('first_accepted') or 0)],
@@ -76,8 +84,11 @@ def rail_states(current, sources, now):
             continue
         seat, thread = row.get('seat'), row.get('thread')
         errors = row.get('errors_in_a_row')
-        if type(errors) is int and errors >= ERRORS_IN_A_ROW:
-            found.append({'kind': 'turns_ending_in_error', 'level': 'attention', 'seat': seat, 'thread': thread, 'count': errors})
+        last_error = _number(row.get('last_error_at'))
+        if (type(errors) is int and errors >= ERRORS_IN_A_ROW and last_error is not None
+                and now - last_error < ERROR_RUN_SECONDS):
+            found.append({'kind': 'turns_ending_in_error', 'level': 'attention', 'seat': seat, 'thread': thread,
+                          'count': errors, 'last_error_s': round(now - last_error)})
         progress = _number(row.get('progress'))
         if (str(row.get('turn_state') or '').startswith('turn open') and progress is not None
                 and now - progress >= QUIET_SECONDS):

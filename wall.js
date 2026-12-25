@@ -148,11 +148,13 @@ function attentionText(a) {
     const head = `${where} · ${a.waiting} waiting, longest ${ago(a.longest_wait_s)} · ${who}`;
     if (!(a.holders || []).length) return [head, 'nothing visible is holding the device'];
     const h = a.holders[0], more = a.holders.length > 1 ? ` +${a.holders.length - 1} more` : '';
-    const call = h.state !== 'running' ? 'between calls' : h.last_call_s == null ? 'last call unknown' : 'last call ' + ago(h.last_call_s) + ' ago';
-    return [head, `held by ${[h.owner || 'unknown', h.model].filter(Boolean).join(' · ')}${more} · open ${ago(h.open_s)} · ${call}`];
+    const since = h.last_call_s == null ? null : ago(h.last_call_s);
+    const call = h.state === 'running' ? (since ? `this call running ${since}` : 'a call running')
+      : (h.state === 'held' ? 'between calls' : 'state unknown') + (since ? ` · last call ${since} ago` : ' · last call unknown');
+    return [head, `held by ${[h.owner || 'unknown', h.model].filter(Boolean).join(' · ')}${more} · open ${h.open_at_least ? 'at least ' : ''}${ago(h.open_s)} · ${call}`];
   }
   const seat = `${a.seat}@${String(a.thread || '').replace('thread-', '')}`;
-  if (a.kind === 'turns_ending_in_error') return [seat, `${a.count} turns in a row ended in error`];
+  if (a.kind === 'turns_ending_in_error') return [seat, `${a.count} turns in a row ended in error, last ${ago(a.last_error_s)} ago`];
   if (a.kind === 'turn_open_no_event') return [seat, `turn open · no event for ${ago(a.quiet_s)}`];
   return [a.kind, ''];
 }

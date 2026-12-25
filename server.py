@@ -250,6 +250,7 @@ def rail_event(row,seat):
             a['turn_state']='turn complete' if value.get('status')=='complete' else 'turn ended (see terminal status)'
             # Turns that end in error one after another leave no post; count them.
             a['errors_in_a_row']=(a.get('errors_in_a_row') or 0)+1 if value.get('status')=='error' else 0
+            if value.get('status')=='error':a['last_error_at']=value.get('source_at') or now
         elif typ=='tool.complete':a['tools']=(a.get('tools') or 0)+1
         save_projection(ident);DB.commit()
         event('agent',key,value.get('source_at') or now,f'{seat}@{thread} · {typ}',

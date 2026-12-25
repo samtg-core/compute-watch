@@ -358,8 +358,8 @@ thresholds.
 
 | `kind` | Meaning | `level` |
 | --- | --- | --- |
-| `waiting_behind_turn` | On one resource, turns have waited ten minutes or more for capacity. It carries how many, the longest wait, who is waiting, and each open turn on the device with how long it has been open and when it last made a call. | `info` while a holder is running and made a call in the last ten minutes: that is the queue working. `attention` when every holder is silent or between calls, or when no open turn is visible at all. |
-| `turns_ending_in_error` | A seat's rail turns on one thread ended in error three or more times in a row. A turn that completes clears the count. | `attention` |
+| `waiting_behind_turn` | On one resource, turns have waited ten minutes or more for capacity. It carries how many, the longest wait, who is waiting, and each open turn on the device with how long it has been open (`open_at_least` when the reader's tail doesn't reach its first call) and when its latest call was accepted. | `info` while any holder has a call running, however long that call takes, or is between calls with one accepted in the last ten minutes. `attention` when every holder is between calls or in an unknown state with none accepted for ten minutes, or when no open turn is visible at all. A row carries when a call was accepted and nothing about generation, so a running call can't be judged silent. |
+| `turns_ending_in_error` | A seat's rail turns on one thread ended in error three or more times in a row, the last within a day. It carries the count and the time since the last error. A turn that completes clears the count. | `attention` |
 | `turn_open_no_event` | A rail turn is open and its journal has had no event for thirty minutes. A turn waiting in a queue looks the same, so read it with the row above. | `info` |
 
 A state is derived only from a source read in the last 90 seconds. A queue or

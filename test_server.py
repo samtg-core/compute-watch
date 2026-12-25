@@ -447,7 +447,7 @@ class Tests(unittest.TestCase):
         self.addCleanup(s.SOURCES.pop,'rail:producer',None)
         for wall in (True,False):
             states=s.browser_snapshot(wall)['attention']['states']
-            self.assertEqual([(x['kind'],x['seat'],x['count']) for x in states],[('turns_ending_in_error','producer',3)])
+            self.assertEqual([(x['kind'],x['seat'],x['count'],x['last_error_s']<5) for x in states],[('turns_ending_in_error','producer',3,True)])
         s.rail_event({**base,'offset':4,'event':{'type':'message.complete','status':'complete'}},'producer')
         self.assertEqual(s.CURRENT['producer@2615']['errors_in_a_row'],0)   # a good turn clears the run
         self.assertEqual(s.snapshot()['attention']['states'],[])
