@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE))
 import history as history_store
 import image_store
 import eval_watch
+import attention
 import model_service_reader
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
@@ -245,7 +246,11 @@ def rail_event(row,seat):
         elif typ=='client.ready':a['turn_state']='holder ready; no active turn evidenced'
         elif typ=='client.accepted':a.update(receipt=value.get('status'),input=value.get('user_row_id'))
         elif typ=='message.start':a.update(turn_state='turn open (inference state separate)',tools=0)
-        elif typ=='message.complete':a['turn_state']='turn complete' if value.get('status')=='complete' else 'turn ended (see terminal status)'
+        elif typ=='message.complete':
+            a['turn_state']='turn complete' if value.get('status')=='complete' else 'turn ended (see terminal status)'
+            # Turns that end in error one after another leave no post; count them.
+            a['errors_in_a_row']=(a.get('errors_in_a_row') or 0)+1 if value.get('status')=='error' else 0
+            if value.get('status')=='error':a['last_error_at']=value.get('source_at') or now
         elif typ=='tool.complete':a['tools']=(a.get('tools') or 0)+1
         save_projection(ident);DB.commit()
         event('agent',key,value.get('source_at') or now,f'{seat}@{thread} · {typ}',
@@ -908,8 +913,10 @@ def browser_snapshot(wall=False):
                                  if not wall or q.get('queue_kind') != 'image'}
         elif 'queue' in current:
             current['queue'] = live_queue(current['queue'])
-        result = {'now': time.time(), 'revision': REVISION, 'sources': SOURCES.copy(),
-                  'current': current, 'history_revision': HISTORY_REVISION}
+        now = time.time()
+        result = {'now': now, 'revision': REVISION, 'sources': SOURCES.copy(),
+                  'current': current, 'history_revision': HISTORY_REVISION,
+                  'attention': attention.derive(CURRENT, SOURCES, now)}
     if not wall:
         result.update(runs=run_catalog(), supervision=json.loads((HERE/'supervision.json').read_text()))
     return result
@@ -923,6 +930,7 @@ def snapshot():
                     LEFT JOIN event_dimensions d ON d.event_id=e.id
                     WHERE lane=? ORDER BY at DESC LIMIT 240''', (lane,))]
         return {'now': time.time(), 'revision':REVISION,'sources': SOURCES.copy(), 'current': CURRENT.copy(),
+                'attention': attention.derive(CURRENT, SOURCES, time.time()),
                 'events': sorted(rows, key=lambda r: r['at'], reverse=True),
                 'history_revision':HISTORY_REVISION,'runs':run_catalog(),
                 'supervision':json.loads((HERE/'supervision.json').read_text())}
