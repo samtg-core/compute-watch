@@ -36,6 +36,58 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(h.query(self.db,end=10,capacity=True)['events']),6)
         self.assertEqual(len(h.query(self.db,end=10,resource='obelisk/gpu-0',capacity=True)['events']),6)
 
+    def test_utilisation_reserved_memory_unknown_and_unobserved_time(self):
+        H=3600; gpu={'resource_id':'host/gpu','service_id':'host/model-service'}
+        for minute in range(0,180):  # the host reports for three hours, then the stream is not read
+            self.put(f'tick{minute}','plane',at=minute*60,kind='resource.stats',resource_id='host/gpu')
+        self.put('p:1','model',at=0,kind='lease.granted',lease_id='L1',memory_mb=1000,**gpu)
+        self.put('p:2','model',at=1*H,kind='lease.released',lease_id='L1',**gpu)
+        self.put('p:3','model',at=1*H,kind='lease.queued',lease_id='L2',memory_mb=4000,resource_id='host/gpu',service_id='host/image-service')
+        self.put('p:4','model',at=1.5*H,kind='lease.granted',lease_id='L2',memory_mb=4000,resource_id='host/gpu',service_id='host/image-service')
+        self.put('p:5','model',at=2*H,kind='lease.renewed',lease_id='L2',resource_id='host/gpu',service_id='host/image-service')
+        self.put('p:6','model',at=2*H,kind='lease.granted',lease_id='L3',memory_mb=500,**gpu)
+        result=h.utilisation(self.db,start=0,end=4*H,buckets=4,active=['L3'],now=4*H)
+        self.assertEqual(result['range']['bucket_seconds'],H)
+        self.assertEqual(result['observed'],[True,True,True,False])  # no tick in hour 4: unknown, not idle
+        row=result['resources'][0]
+        self.assertEqual(row['reserved'],[1000.0,2000.0,500.0,500.0])  # L2 held half of hour 2, to its last event
+        self.assertEqual(row['services']['host/image-service'],[0.0,2000.0,0.0,0.0])
+        self.assertEqual(row['waiting'],[0,1,0,0])
+        # L2 has no end and the registry no longer lists it: held to its last event, unknown after.
+        self.assertEqual(row['unknown'],[0.0,0.0,4000.0,4000.0])
+        self.assertEqual(row['reporting'],[1.0,1.0,1.0,0.0])
+        spans={x['lease_id']:x for x in row['spans']}
+        self.assertEqual((spans['L1']['state'],spans['L1']['end']),('released',H))
+        self.assertTrue(spans['L3']['open']); self.assertFalse(spans['L2']['open'])
+        self.assertEqual(spans['L2']['queued'],H)
+
+    def test_utilisation_rollover_closes_the_lease_it_replaces_and_bounds_a_lost_one(self):
+        H=3600; gpu={'resource_id':'host/gpu','service_id':'host/model-service'}
+        self.put('p:1','model',at=0,kind='lease.granted',lease_id='A',memory_mb=100,**gpu)
+        self.put('p:2','model',at=H,kind='lease.rolled_over',lease_id='B',previous_id='A',memory_mb=300,**gpu)
+        self.put('p:3','model',at=2*H,kind='lease.released',lease_id='B',**gpu)
+        self.put('p:4','model',at=2*H,kind='lease.granted',lease_id='LOST',memory_mb=50,**gpu)
+        result=h.utilisation(self.db,start=0,end=12*H,buckets=12,now=12*H)
+        row=result['resources'][0]
+        self.assertEqual(row['reserved'][:3],[100.0,300.0,0.0])  # never 400: A ended when B took over
+        self.assertEqual(row['unknown'][2:9],[50.0]*6+[0.0])      # six hours of unknown, then nothing claimed
+        self.assertEqual(result['observed'],[False]*12)
+        with self.assertRaises(ValueError):h.utilisation(self.db,start=5,end=5)
+        with self.assertRaises(ValueError):h.utilisation(self.db,start=0,end=41*86400)
+        with self.assertRaises(ValueError):h.utilisation(self.db,start=0,end=10,buckets=0)
+
+    def test_tick_archive_fold_is_resumable_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'plane-events.jsonl'
+            rows=[{'kind':'plane_event','cursor':n,'observed_at':n*60.0,'event_type':'resource.stats',
+                   'title':'t','detail':'d','metadata':{'resource_id':'host/gpu','event_type':'resource.stats'}} for n in range(5)]
+            path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            h.fold_tick_archive(self.db,path);h.fold_tick_archive(self.db,path)
+            first=self.db.execute('SELECT count(*) FROM resource_ticks').fetchone()[0]
+            with path.open('a') as f:f.write(json.dumps({**rows[0],'cursor':9,'observed_at':600.0})+'\n')
+            h.fold_tick_archive(self.db,path)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM resource_ticks').fetchone()[0],first+1)
+
     def lease(self,cursor,kind,at,**meta):
         self.put('plane:registry/'+str(cursor),'model',at=at,kind=kind,**meta)
 

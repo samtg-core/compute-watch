@@ -516,6 +516,34 @@ class Tests(unittest.TestCase):
         s.queue_event({'event':{**value,'seq':10+3*keep,'execution_id':'new','state':'running'}},'source')
         self.assertEqual(calls['new']['state'],'running')
 
+    def test_utilisation_joins_lease_history_to_the_live_registry_without_guessing(self):
+        old=s.HISTORY_DB
+        s.HISTORY_DB=s.history_store.connect(':memory:')
+        self.addCleanup(setattr,s,'HISTORY_DB',old)
+        now=time.time()
+        for n,(kind,at,lease) in enumerate((('lease.granted',now-3600,'held'),('lease.granted',now-3600,'gone'))):
+            s.history_store.put(s.HISTORY_DB,dict(id=f'p:{n}',lane='model',at=at,title='t',detail='d',kind=kind,
+                metadata={'lease_id':lease,'resource_id':'host/gpu','service_id':'host/model-service','memory_mb':1024}))
+        s.CURRENT['resources']={'host/gpu':{'device_id':'host','utilisation':{'memory_total_mb':8192},
+                                            'leases':[{'id':'held','status':'active'}]},
+                                'idle/gpu':{'device_id':'idle','utilisation':{},'leases':[]}}
+        s.SOURCES.update({'resource:host/gpu':{'ok':True,'checked':now},'resource:idle/gpu':{'ok':False,'checked':now}})
+        self.addCleanup(s.SOURCES.pop,'resource:host/gpu',None);self.addCleanup(s.SOURCES.pop,'resource:idle/gpu',None)
+        result=s.utilisation_result({'start':[str(now-7200)],'end':[str(now)],'buckets':['2']})
+        rows={r['resource_id']:r for r in result['resources']}
+        self.assertEqual(rows['host/gpu']['memory_total_mb'],8192)
+        self.assertEqual(rows['host/gpu']['reserved'][1],1024.0)   # only the lease the registry still lists
+        self.assertEqual(rows['host/gpu']['unknown'][1],1024.0)    # the other is unknown, not held and not free
+        self.assertTrue(rows['host/gpu']['registry_fresh'])
+        self.assertIsNone(rows['idle/gpu']['memory_total_mb'])     # a device with no lease still has a track
+        self.assertFalse(rows['idle/gpu']['registry_fresh'])
+        # A stale registry read can't vouch for an open lease.
+        s.SOURCES['resource:host/gpu']={'ok':True,'checked':now-600}
+        stale=s.utilisation_result({'start':[str(now-7200)],'end':[str(now)],'buckets':['2']})
+        self.assertEqual(stale['resources'][0]['reserved'][1],0.0)
+        self.assertEqual(stale['resources'][0]['unknown'][1],2048.0)
+        with self.assertRaises(ValueError):s.utilisation_result({'start':['9'],'end':['3']})
+
     def test_authenticated_sse_pushes_on_commit_without_browser_polling(self):
         from urllib.request import Request,urlopen
         from urllib.error import HTTPError
