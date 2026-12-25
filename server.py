@@ -81,6 +81,10 @@ def event(lane, key, when, title, detail, ref=None, *, thread=None, actor=None,
             HISTORY_DB.commit()
             if kind not in history_store.CAPACITY_KINDS:
                 HISTORY_REVISION += 1
+    if kind in history_store.CAPACITY_KINDS and (stamp(when) or time.time()) < time.time()-86400:
+        # A capacity tick replayed from a backlog is history, not a live card.
+        # Left in, a catch-up fills the bounded table and pushes current rows out.
+        return
     with LOCK:
         inserted=DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',
                    (ident, lane, stamp(when) or time.time(), time.time(), title, detail, ref))
@@ -103,6 +107,57 @@ def changed():
 
 def save_projection(key):
     DB.execute('INSERT OR REPLACE INTO state_projection VALUES(?,?)',(key,json.dumps(CURRENT[key])))
+
+# A model journal writes several events a second, most of them capacity ticks.
+# Saving the queue projection and the cursor on every one of them made the
+# viewer read slower than the journals write, so its queue lanes fell days
+# behind. They are saved together on a short timer instead. A restart replays
+# at most that interval, and replay is idempotent by (source, seq).
+QUEUE_CHECKPOINT_SECONDS = 1.0
+QUEUE_FINISHED_KEPT = 200  # finished calls kept per source in the live map
+QUEUE_LIVE_STATES = ('queued', 'running', 'uncertain')
+PENDING_QUEUE_CURSORS = {}
+
+def checkpoint_queues():
+    """Save the queue projection and every pending journal cursor in one commit."""
+    with LOCK:
+        if not PENDING_QUEUE_CURSORS:
+            return 0
+        pending = dict(PENDING_QUEUE_CURSORS); PENDING_QUEUE_CURSORS.clear()
+        try:
+            if 'queues' in CURRENT:
+                save_projection('queues')
+            for identity, seq in pending.items():
+                DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)', (identity, seq))
+            DB.commit()
+        except sqlite3.Error:
+            DB.rollback()
+            # Nothing was saved: the cursors stay pending for the next attempt.
+            for identity, seq in pending.items():
+                PENDING_QUEUE_CURSORS[identity] = max(seq, PENDING_QUEUE_CURSORS.get(identity, 0))
+            raise
+        return len(pending)
+
+def queue_checkpoints():
+    while True:
+        time.sleep(QUEUE_CHECKPOINT_SECONDS)
+        try:
+            checkpoint_queues()
+        except sqlite3.Error:
+            pass  # the cursors stay pending; the next tick tries again
+
+def drop_finished(executions, keep=None):
+    """Bound the live map: finished calls beyond the newest `keep` leave it.
+    History keeps every event; this map only feeds the current cards."""
+    keep = QUEUE_FINISHED_KEPT if keep is None else keep
+    if len(executions) <= 2 * keep:
+        return 0
+    finished = sorted((row.get('seq', 0), key) for key, row in executions.items()
+                      if row.get('state') not in QUEUE_LIVE_STATES)
+    extra = finished[:max(0, len(finished) - keep)]
+    for _, key in extra:
+        del executions[key]
+    return len(extra)
 
 def queue_baseline(row,source_id,service_id=None):
     with LOCK:
@@ -145,14 +200,19 @@ def queue_event(row,source_id,service_id=None):
         state=CURRENT.setdefault('queues',{}).setdefault(source_id,{'executions':{},'source_id':source_id,'service_id':service_id})
         CURRENT['queue']=state
         if value['kind']=='execution':
-            previous=state['executions'].get(value['execution_id'],{}).get('seq',0)
-            if value['seq']>max(state.get('baseline_cursor',0),previous):
+            known=state['executions'].get(value['execution_id'])
+            previous=known.get('seq',0) if known else 0
+            # A call no longer in the map was finished and dropped. An event at or
+            # before the newest one already folded is a replay, not a new call.
+            replay=known is None and value['seq']<=state.get('last_event_seq',0)
+            if value['seq']>max(state.get('baseline_cursor',0),previous) and not replay:
                 state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
                     'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource'), 'model':value.get('model')}
+                if value['state'] not in QUEUE_LIVE_STATES:
+                    drop_finished(state['executions'])
         if value['seq']>state.get('last_event_seq',0):
             state['last_event_seq']=value['seq']
             state['last_event_at']=value['at']
-        save_projection('queues')
         event('model',f'queue/{source_id}/{value["seq"]}',value['at'],title,detail,actor=value.get('owner'),
               kind=value['kind'], metadata={**value, 'resource_id':value.get('resource_id') or value.get('resource'), 'service_id':service_id,
                                            'requester_id':value.get('owner')})
@@ -362,9 +422,8 @@ def queue_events(setting):
                         with (STATE/'queue-events.jsonl').open('a') as output:
                             output.write(json.dumps({'source':identity,'service_id':setting.get('service_id'),**row})+'\n')
                             output.flush();os.fsync(output.fileno())
-                        DB.execute('INSERT OR REPLACE INTO stream_cursors VALUES(?,?)',
-                                   (identity,row['event']['seq']))
-                        DB.commit()
+                        # Saved with the projection by checkpoint_queues().
+                        PENDING_QUEUE_CURSORS[identity]=row['event']['seq']
                 with LOCK:
                     SOURCES[source_name]={'ok':True,'checked':time.time(),'sample':time.time(),
                                       'source_id':identity[:12],'service_id':setting.get('service_id'),'resource_ids':setting.get('resource_ids',[]),'mode':'event_stream','queue_kind':'model','cursor':row.get('event',{}).get('seq',row.get('after'))}
@@ -376,6 +435,10 @@ def queue_events(setting):
                                   'error':type(error).__name__,'mode':'event_stream'}
             changed()
         finally:
+            try:
+                checkpoint_queues()  # the next subscription resumes from a saved cursor
+            except sqlite3.Error:
+                pass
             if process is not None:
                 if process.poll() is None:process.terminate()
                 process.wait()
@@ -1031,6 +1094,10 @@ def main():
     global DB, KEY, HISTORY_DB
     def stop(signum,frame):
         close_streams()
+        try:
+            checkpoint_queues()
+        except sqlite3.Error:
+            pass
         raise SystemExit(0)
     signal.signal(signal.SIGTERM,stop)
     os.umask(0o077)
@@ -1048,6 +1115,11 @@ def main():
     DB.execute('CREATE TABLE IF NOT EXISTS state_projection(key TEXT PRIMARY KEY,value TEXT)')
     HISTORY_DB=history_store.connect(STATE/'history.sqlite')
     CURRENT.update({r[0]:json.loads(r[1]) for r in DB.execute('SELECT key,value FROM state_projection')})
+    for queue in CURRENT.get('queues',{}).values():
+        # A projection saved before finished calls were bounded can hold every
+        # call the journal ever ran. A reader's rows are its own tail; leave them.
+        if not queue.get('reader') and isinstance(queue.get('executions'),dict):
+            drop_finished(queue['executions'])
     if not CURRENT:
         # One-time migration from our existing metadata archives. Subsequent
         # restarts restore the event-derived projection, not a new worker poll.
@@ -1061,6 +1133,8 @@ def main():
                     if row.get('kind')=='rail_event':rail_event(row,row['seat'])
                     elif row.get('kind')=='queue_baseline':queue_baseline(row,row['source'][:12])
                     elif row.get('kind')=='queue_event':queue_event(row,row['source'][:12])
+        if 'queues' in CURRENT:
+            save_projection('queues');DB.commit()
     enabled = set(os.environ.get('OBSERVATORY_SOURCES', 'plane-events,rail-events,queue,resource').split(','))
     for name, cadence, fn in [('plane', 20, plane), ('agent', 5, agents), ('resource', 15, resource), ('host', 30, host), ('gateway', 20, model_log)]:
         if name=='plane' and 'plane-events' in enabled:continue
@@ -1073,6 +1147,7 @@ def main():
         for source_name, setting in host_configs():
             threading.Thread(target=source, args=(source_name, 30, lambda s=setting, n=source_name: host(s, n)), daemon=True).start()
     if 'queue' in enabled:
+        threading.Thread(target=queue_checkpoints,daemon=True).start()
         for setting in CONFIG.get('queues',[]):
             threading.Thread(target=queue_source,args=(setting,),daemon=True).start()
     if 'rail-events' in enabled:

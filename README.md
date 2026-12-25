@@ -173,6 +173,10 @@ model-journal subscription.
 
 Bundled readers/rail-event-stream.py uses Linux inotify;
 readers/queue-event-stream.py uses macOS/BSD kqueue and committed metadata cursors.
+A model journal's cursor and the queue projection are saved together once a
+second, not per event, so a restart replays at most that second of events.
+The live map keeps every queued, running and uncertain call, and the newest
+200 finished calls per source; older finished calls are in retained history.
 They run through the existing SSH helper without importing or changing a worker.
 Unsupported notification platforms fail coverage rather than polling a live
 journal. Hardware snapshots remain sampled.
