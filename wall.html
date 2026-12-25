@@ -21,6 +21,7 @@ footer{margin-top:16px;color:var(--dim);font-size:13px}
 <form id="login" hidden><label>Private viewer key <input id="key" type="password" autocomplete="current-password" required></label><button>Unlock</button><span id="login-error"></span></form>
 <main id="wall" hidden>
 <header><h1>Compute wall</h1><div id="status">Connecting…</div></header>
+<h2 id="attention-head" hidden>Waiting and stuck</h2><section id="attention" class="grid" hidden></section>
 <h2>Devices</h2><section id="devices" class="grid"></section>
 <h2>Evals</h2><section id="evals" class="grid"></section>
 <footer>Gateway calls count work visible to the model gateway. Direct model calls can use a device lease without appearing in that count. Live devices only (memory sampled within the last hour); offline hosts, heartbeats and unjoined agent observations are left out. The full dashboard is at <a href="/" style="color:var(--dim)">/</a>, eval detail at <a href="/evals" style="color:var(--dim)">/evals</a>, utilisation over time at <a href="/utilisation" style="color:var(--dim)">/utilisation</a>.</footer>

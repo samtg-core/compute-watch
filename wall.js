@@ -139,10 +139,44 @@ function renderEvals() {
   }));
 }
 
+// Derived states from /api/wall. An active holder with others waiting is the queue
+// working (plain); a silent or unseen holder, or repeated errors, is marked.
+function attentionText(a) {
+  const where = NAMES[a.resource_id] || a.resource_id;
+  if (a.kind === 'waiting_behind_turn') {
+    const who = Object.entries(a.waiting_owners || {}).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', ');
+    const head = `${where} · ${a.waiting} waiting, longest ${ago(a.longest_wait_s)} · ${who}`;
+    if (!(a.holders || []).length) return [head, 'nothing visible is holding the device'];
+    const h = a.holders[0], more = a.holders.length > 1 ? ` +${a.holders.length - 1} more` : '';
+    const call = h.state !== 'running' ? 'between calls' : h.last_call_s == null ? 'last call unknown' : 'last call ' + ago(h.last_call_s) + ' ago';
+    return [head, `held by ${[h.owner || 'unknown', h.model].filter(Boolean).join(' · ')}${more} · open ${ago(h.open_s)} · ${call}`];
+  }
+  const seat = `${a.seat}@${String(a.thread || '').replace('thread-', '')}`;
+  if (a.kind === 'turns_ending_in_error') return [seat, `${a.count} turns in a row ended in error`];
+  if (a.kind === 'turn_open_no_event') return [seat, `turn open · no event for ${ago(a.quiet_s)}`];
+  return [a.kind, ''];
+}
+function renderAttention() {
+  const view = state.attention, box = $('attention'), head = $('attention-head');
+  const states = view?.states || [], unknown = [...(view?.judged?.queues_unknown || []), ...(view?.judged?.rails_unknown || [])];
+  box.hidden = head.hidden = !states.length && !unknown.length;
+  const cards = states.map(a => {
+    const card = el('div', null, 'card'), [title, detail] = attentionText(a);
+    card.append(el('div', title, a.level === 'attention' ? 'warn' : ''), el('div', detail, 'row'));
+    return card;
+  });
+  if (unknown.length) {
+    const card = el('div', null, 'card');
+    card.append(el('div', 'Not judged'), el('div', unknown.join(', ') + ' · source not fresh, so nothing is claimed', 'row'));
+    cards.push(card);
+  }
+  box.replaceChildren(...cards);
+}
+
 function render() {
   if (!state) return;
   $('status').textContent = 'updated ' + new Date(state.now * 1000).toLocaleTimeString();
-  renderDevices(); renderEvals();
+  renderAttention(); renderDevices(); renderEvals();
 }
 async function loadEvals() {
   try { const r = await fetch('/api/evals', {cache: 'no-store'}); if (r.ok) { evals = await r.json(); renderEvals(); } } catch {}

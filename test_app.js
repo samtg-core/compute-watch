@@ -221,3 +221,23 @@ vm.runInContext(`last.current.resources.b.leases=[{status:'active',exclusive:tru
   last.sources['resource:host-b/gpu']={ok:true,checked:Date.now()/1000};
   renderTimeline([])`,context);
 assert.match(elements.get('column-heads').children[1].children[0].textContent,/Now · 1 lease held/);
+// Derived states on the wall: an active holder reads plain, a silent one is marked, unknown is said.
+const waitRow={kind:'waiting_behind_turn',resource_id:'obelisk-services/gpu-0',waiting:13,longest_wait_s:6600,
+  waiting_owners:{'hermes-producer':5,'hermes-creative':3},held_by:'turn',
+  holders:[{owner:'hermes-deepseek',model:'ds41',state:'running',open_s:6660,last_call_s:60}]};
+wallContext.A=waitRow;
+assert.deepEqual([...vm.runInContext('attentionText({...A,level:"info"})',wallContext)],
+  ['Obelisk · 13 waiting, longest 2h · hermes-producer ×5, hermes-creative ×3','held by hermes-deepseek · ds41 · open 2h · last call 60s ago']);
+assert.match(vm.runInContext('attentionText({...A,holders:[]})[1]',wallContext),/nothing visible is holding the device/);
+assert.match(vm.runInContext('attentionText({...A,holders:[{...A.holders[0],state:"held"}]})[1]',wallContext),/between calls$/);
+assert.equal(vm.runInContext('attentionText({kind:"turns_ending_in_error",seat:"producer",thread:"thread-2615",count:5})',wallContext).join(' · '),
+  'producer@2615 · 5 turns in a row ended in error');
+vm.runInContext('state.attention={states:[{...A,level:"attention"}],judged:{queues_unknown:["queue:slice-next"],rails_unknown:[]}};renderAttention()',wallContext);
+const att=vm.runInContext("document.getElementById('attention')",wallContext);
+assert.equal(att.hidden,false);
+assert.equal(att.children.length,2);
+assert.equal(att.children[0].children[0].className,'warn');
+assert.match(wallText(att.children[1]),/queue:slice-next · source not fresh, so nothing is claimed/);
+vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[]}};renderAttention()',wallContext);
+assert.equal(att.hidden,true);
+console.log('9 wall derived-state checks passed');

@@ -264,7 +264,7 @@ coverage. Prompts, tool contents, comment bodies and credentials are excluded.
 
 Core checks:
 
-    python3 -m unittest test_history test_server test_readers test_image_store test_image_server test_changelog_fragments -q
+    python3 -m unittest test_history test_server test_readers test_image_store test_image_server test_changelog_fragments test_attention -q
     node test_app.js
     node test_utilisation.js
 
@@ -348,6 +348,28 @@ On the dashboard, **Retained history → Columns → All devices** shows devices
 Each device card shows the number of active registry leases held alongside gateway calls. Held leases include exclusive reservations and remain visible between calls.
 
 The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
+
+### Waiting and stuck: derived states
+
+`/api/wall`, `/api/dashboard` and `/api/state` carry `attention`: states worked
+out from rows the viewer already holds. The wall lists them above the devices.
+Nothing here posts, nudges or repairs. `attention.py` holds the rules and the
+thresholds.
+
+| `kind` | Meaning | `level` |
+| --- | --- | --- |
+| `waiting_behind_turn` | On one resource, turns have waited ten minutes or more for capacity. It carries how many, the longest wait, who is waiting, and each open turn on the device with how long it has been open and when it last made a call. | `info` while a holder is running and made a call in the last ten minutes: that is the queue working. `attention` when every holder is silent or between calls, or when no open turn is visible at all. |
+| `turns_ending_in_error` | A seat's rail turns on one thread ended in error three or more times in a row. A turn that completes clears the count. | `attention` |
+| `turn_open_no_event` | A rail turn is open and its journal has had no event for thirty minutes. A turn waiting in a queue looks the same, so read it with the row above. | `info` |
+
+A state is derived only from a source read in the last 90 seconds. A queue or
+rail whose source is not fresh is listed under `judged.queues_unknown` or
+`judged.rails_unknown`, and the wall shows it as "Not judged": it is not a
+clean result. A waiting row needs its own accepted time, which model-service
+readers give and model journals don't, so journal calls are not judged for
+waits. Two states from the first design are not built, because the sources
+don't carry them: a session pinning an old model, and a spike in a grant's
+dependent calls.
 
 ### Utilisation over time
 

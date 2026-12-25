@@ -438,6 +438,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(current['turn_state'],'turn complete')
         self.assertEqual(current['tools'],1)  # replay cannot double-count or regress state
 
+    def test_rail_errors_in_a_row_are_counted_and_the_wall_gets_derived_states(self):
+        base={'kind':'rail_event','observed_at':time.time(),'thread':2615,'file':'out1.jsonl','identity':'d:i'}
+        for n,status in enumerate(('error','error','error'),1):
+            s.rail_event({**base,'offset':n,'event':{'type':'message.complete','status':status}},'producer')
+        self.assertEqual(s.CURRENT['producer@2615']['errors_in_a_row'],3)
+        s.SOURCES['rail:producer']={'ok':True,'checked':time.time()}
+        self.addCleanup(s.SOURCES.pop,'rail:producer',None)
+        for wall in (True,False):
+            states=s.browser_snapshot(wall)['attention']['states']
+            self.assertEqual([(x['kind'],x['seat'],x['count']) for x in states],[('turns_ending_in_error','producer',3)])
+        s.rail_event({**base,'offset':4,'event':{'type':'message.complete','status':'complete'}},'producer')
+        self.assertEqual(s.CURRENT['producer@2615']['errors_in_a_row'],0)   # a good turn clears the run
+        self.assertEqual(s.snapshot()['attention']['states'],[])
+
     def test_service_replay_cannot_regress_a_completed_execution(self):
         value={'kind':'execution','execution_id':'call','grant_id':'grant','owner':'creative',
                'model':'text','at':time.time(),'reason':None}
