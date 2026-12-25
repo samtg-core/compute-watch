@@ -291,6 +291,27 @@ Each device card shows the number of active registry leases held alongside gatew
 
 The All devices history columns show live lease and gateway counts above the selected historical events. These counts refresh even when the loaded page contains no event for a device.
 
+### Unscored provider controls
+
+Register a separate manifest with run_type `provider-control`, benchmark_id,
+host, label and ledger directory. The operator atomically replaces control.json
+there with a control object and its sha256 over Python sorted JSON. The schema is
+`provider-control/1`. The id and host must match the manifest. Use Unix seconds
+for observed. See provider_controls.py for the numeric field allowlist. Released
+answer rows require a receipt SHA-256 and boolean exact result.
+
+For a fixed-length engine benchmark set `measurement` to `throughput` and omit
+`exact`. Stages include loading and running. After confirming release, publish
+the receipt SHA-256, positive integer prompt_tokens and generated counts, and
+positive prefill_tps and decode_tps. The viewer returns throughput_receipt so
+older clients cannot interpret missing grades as wrong answers.
+
+Refresh live observations within 120 seconds. A failed trial keeps its
+failure state after this window. Failure alone supplies neither a grade nor
+evidence of lease release. These local measurements stay
+outside suite totals. The digest checks consistency. Publisher identity and
+remote uploads require separate verification.
+
 ## License
 
 Apache-2.0, the same as samcloud. See [LICENSE](LICENSE).

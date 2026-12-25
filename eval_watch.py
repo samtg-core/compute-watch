@@ -1,4 +1,5 @@
 """Project published eval scores and observed runtime metadata into a private view."""
+import provider_controls
 import datetime
 import hashlib
 import json
@@ -157,7 +158,9 @@ def snapshot(state, now):
         processes = None
     rows = []
     for config in configs:
-        if config.get('run_type') == 'short-benchmark':
+        if config.get('run_type') == 'provider-control':
+            rows.append(provider_controls.project(config, now))
+        elif config.get('run_type') == 'short-benchmark':
             rows.append(short_benchmark(config))
         elif config.get('run_type') == 'qualification':
             rows.append(qualification(config))
