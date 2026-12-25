@@ -164,7 +164,7 @@ def fold_lease_archive(db, path, on_batch=None):
     marker = 'lease-fold:' + str(path)
     stat = path.stat()
     old = db.execute('SELECT * FROM imports WHERE path=?', (marker,)).fetchone()
-    offset = old['offset'] if old and (old['device'], old['inode']) == (stat.st_dev, stat.st_ino) else 0
+    offset = old['offset'] if old and same_archive(old, stat) else 0
     with path.open('rb') as stream:
         stream.seek(offset)
         pending = 0
@@ -226,6 +226,13 @@ def archived(row):
     return None
 
 
+def same_archive(old, stat):
+    """Whether an import row still names this file. The inode identifies it. The
+    device number does not: macOS can give the same volume a new one at each
+    boot, and comparing it stopped every import after a restart of the host."""
+    return old['inode'] == stat.st_ino and old['offset'] <= stat.st_size
+
+
 def import_archives(db, paths, on_batch=None):
     """Commit resumable complete-line batches; leave raw evidence untouched."""
     for path in paths:
@@ -234,7 +241,7 @@ def import_archives(db, paths, on_batch=None):
         stat = path.stat()
         old = db.execute('SELECT * FROM imports WHERE path=?', (str(path),)).fetchone()
         offset = old['offset'] if old else 0
-        if old and (old['device'], old['inode']) != (stat.st_dev, stat.st_ino):
+        if old and not same_archive(old, stat):
             raise ValueError('Archive identity changed; reconciliation required')
         if offset > stat.st_size:
             raise ValueError('Archive truncated; reconciliation required')
@@ -357,7 +364,7 @@ def fold_tick_archive(db, path, on_batch=None):
     marker = 'tick-fold:' + str(path)
     stat = path.stat()
     old = db.execute('SELECT * FROM imports WHERE path=?', (marker,)).fetchone()
-    offset = old['offset'] if old and (old['device'], old['inode']) == (stat.st_dev, stat.st_ino) else 0
+    offset = old['offset'] if old and same_archive(old, stat) else 0
     with path.open('rb') as stream:
         stream.seek(offset)
         pending = 0
