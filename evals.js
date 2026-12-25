@@ -10,6 +10,28 @@ function node(tag, value, cls) {
 function card(run) {
   const article = node('article', '', 'pool');
   article.append(node('span', run.host, 'eyebrow'), node('h2', run.label));
+  if (run.run_type === 'provider-control') {
+    const throughput = run.measurement === 'throughput';
+    article.append(node('span', (throughput ? 'Raw speed · ' : 'Provider control · ') + run.state, 'badge'));
+    const number = n => n.toLocaleString('en-US', {maximumFractionDigits: 2});
+    const line = entries => {
+      const parts = entries.filter(([n]) => Number.isFinite(n)).map(([n, tag]) => number(n) + ' ' + tag);
+      if (parts.length) article.append(node('p', parts.join(' · ')));
+    };
+    line([[run.prompt_tokens, 'input tokens'], [run.input_done, 'read'], [run.reused, 'reused'],
+          [run.prefill_tps, 'input tok/s']]);
+    line([[run.generated, 'generated'], [run.decode_tps, 'output tok/s']]);
+    line([[run.peak_gib, 'GiB peak footprint'], [run.reserved_gib, 'GiB reserved']]);
+    line([[run.queue_s, 's queued'], [run.service_s, 's running'], [run.idle_s, 's to release']]);
+    if (throughput && run.throughput_receipt) {
+      article.append(node('p', 'No answer graded · lease released · receipt ' + run.throughput_receipt.slice(0, 12)));
+    }
+    if (!throughput && run.receipt) article.append(node('p', (run.exact ? 'Exact answer' : 'Answer mismatch') +
+      ' · lease released · receipt ' + run.receipt.slice(0, 12)));
+    if (Number.isFinite(run.observed)) article.append(node('small',
+      'Local observation · ' + new Date(run.observed * 1000).toLocaleString()));
+    return article;
+  }
   if (run.run_type === 'qualification') {
     article.append(node('span', 'Qualification', 'badge'));
     const result = run.result;
@@ -88,7 +110,7 @@ let renderedLanes = null;
 function activityTime(run) {
   const published = Date.parse(run.scored_at || '');
   const active = (run.executions || []).map(call => call.started_at || run.observed || 0);
-  return Math.max(0, ...active, Number.isFinite(published) ? published / 1000 : 0);
+  return Math.max(0, run.run_type === "provider-control" ? run.observed || 0 : 0, ...active, Number.isFinite(published) ? published / 1000 : 0);
 }
 function renderRuns() {
   const query = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -96,7 +118,7 @@ function renderRuns() {
     const live = (run.executions || []).flatMap(call => [call.case, call.state]);
     const words = [run.host, run.label, ...(run.models || []), ...live,
       ...Object.keys(run.scores || {}), run.parked ? 'parked' : '',
-      run.planned ? 'planned' : '', run.run_type || ''].join(' ').toLowerCase();
+      run.planned ? 'planned' : '', run.state || '', run.run_type || ''].join(' ').toLowerCase();
     return query.every(term => words.includes(term));
   });
   matching.sort((a, b) => order.value === 'host'
