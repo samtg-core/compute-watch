@@ -81,6 +81,10 @@ def event(lane, key, when, title, detail, ref=None, *, thread=None, actor=None,
             HISTORY_DB.commit()
             if kind not in history_store.CAPACITY_KINDS:
                 HISTORY_REVISION += 1
+    if kind in history_store.CAPACITY_KINDS and (stamp(when) or time.time()) < time.time()-86400:
+        # A capacity tick replayed from a backlog is history, not a live card.
+        # Left in, a catch-up fills the bounded table and pushes current rows out.
+        return
     with LOCK:
         inserted=DB.execute('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',
                    (ident, lane, stamp(when) or time.time(), time.time(), title, detail, ref))

@@ -4,3 +4,4 @@
 - Finished calls beyond the newest 200 per source leave the live map. Queued, running and uncertain calls always stay. History keeps every event, as before.
 - The projection and the cursors are saved together once a second, and when a subscription ends or the viewer stops. A restart replays at most that second; replay stays idempotent by source and sequence, and an old event can't bring back a call that was dropped.
 - A projection saved by an earlier version is trimmed when the viewer starts.
+- A capacity tick more than a day old is kept in history but not added to the live cards, so reading a backlog doesn't push current plane and rail rows out of the bounded table.

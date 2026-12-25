@@ -463,6 +463,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(stored['source']['last_event_seq'],50)  # cursor and projection agree
         self.assertEqual(s.checkpoint_queues(),0)  # nothing pending, nothing written
 
+    def test_a_backlog_of_old_capacity_ticks_does_not_fill_the_live_cards(self):
+        s.event('plane','now',time.time(),'current','detail')
+        old={'kind':'capacity','state':'available','reason':None}
+        for seq in range(1,30):
+            s.queue_event({'event':{**old,'seq':seq,'at':time.time()-10*86400}},'source')
+        s.queue_event({'event':{**old,'seq':30,'at':time.time()}},'source')
+        s.queue_event({'event':{'kind':'execution','execution_id':'call','grant_id':'g','owner':'creative',
+            'model':'text','reason':None,'state':'complete','seq':31,'at':time.time()-10*86400}},'source')
+        ids={row['id'] for row in s.snapshot()['events']}
+        self.assertEqual(ids,{'plane:now','model:queue/source/30','model:queue/source/31'})
+        self.assertEqual(s.CURRENT['queues']['source']['last_event_seq'],31)  # every event is still folded
+
     def test_a_failed_checkpoint_keeps_its_cursors_pending(self):
         s.PENDING_QUEUE_CURSORS.clear()
         self.addCleanup(s.PENDING_QUEUE_CURSORS.clear)
