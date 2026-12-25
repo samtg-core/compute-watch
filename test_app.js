@@ -168,6 +168,37 @@ assert.equal(vm.runInContext("executionsFor('gpu').length",wallContext),0);
 assert.equal(vm.runInContext("state.now=190;executionsFor('gpu')",wallContext),null);
 assert.equal(vm.runInContext("executionsFor('other')",wallContext),null);
 
+// A model-service reader source sits beside the journal on one device: its turns show with the lease, journal rows are unchanged.
+vm.runInContext("state="+JSON.stringify({now:1000,sources:{
+  'queue:old':{queue_kind:'model',resource_ids:['gpu'],source_id:'old',ok:true,checked:999},
+  'queue:new':{queue_kind:'model',reader:'model-service-reader',mode:'poll',resource_ids:['gpu'],source_id:'new',ok:true,checked:990},
+  'resource:gpu':{ok:true,checked:999}},
+  current:{resources:{gpu:{id:'gpu',last_stats:new Date(995000).toISOString(),utilisation:{},
+    leases:[{id:'L1',status:'active',service_id:'host/model-service-next',exclusive:true,granted_at:new Date(400000).toISOString()}],queue:[],unsettled:[]}},
+  queues:{old:{executions:{e1:{state:'running',owner:'caller-a',model:'demo:lane-a',resource_id:'gpu'}}},
+    new:{executions:{
+      'turn-7':{state:'running',owner:'seat-a',model:'demo:lane-b',resource_id:'gpu',turn:7,calls:12,calls_seen:12,delivered:11,purpose:'compaction',lease_id:'lease_abcdef',latest_accepted:940},
+      'turn-8':{state:'queued',owner:'seat-b',model:'demo:lane-b',resource_id:'gpu',turn:8,calls:1,calls_seen:1,delivered:0,purpose:'foreground',latest_accepted:970},
+      'turn-9':{state:'held',owner:'seat-c',model:'demo:lane-b',resource_id:'gpu',turn:9,calls:40,calls_seen:3,delivered:3,purpose:'foreground',lease_id:'lease_abcdef',latest_accepted:880},
+      'turn-10':{state:'uncertain',owner:'seat-d',model:'demo:lane-b',resource_id:'gpu',turn:10,calls:1,calls_seen:1,delivered:0}}}}}})+";Date.now=()=>1000000;",wallContext);
+assert.equal(vm.runInContext("executionsFor('gpu').length",wallContext),5);
+const wallText=tree=>[tree.textContent||'',...(tree.children||[]).map(wallText)].join('\n');
+const wallBox={...element(),addEventListener(){}};
+wallContext.document.getElementById=()=>wallBox;
+vm.runInContext('renderDevices()',wallContext);
+const shown=wallText(wallBox);
+assert.ok(shown.includes('2 running · 1 queued'));
+assert.ok(shown.includes('host/model-service-next · whole device'));
+assert.ok(shown.includes('▶ caller-a · demo:lane-a\nrunning\n'));
+assert.ok(shown.includes('▶ seat-a · demo:lane-b · turn 7 · 12 calls · 11 delivered · compaction · lease abcdef\nrunning · last call 60s'));
+assert.ok(shown.includes('⏸ seat-c · demo:lane-b · turn 9 · 40 calls · 3 of last 3 delivered · lease abcdef\nbetween calls · last call 2m'));
+assert.ok(shown.includes('⏸ seat-d · demo:lane-b · turn 10 · 1 call · 0 delivered\nstate unknown'));
+assert.ok(shown.includes('calls waiting: seat-b · demo:lane-b'));
+vm.runInContext("state.sources['queue:new'].ok=false;renderDevices()",wallContext);
+assert.ok(wallText(wallBox).includes('unknown · journal unavailable'));
+assert.ok(!wallText(wallBox).includes('seat-a'));
+console.log('10 model-service reader wall checks passed');
+
 // A short benchmark can carry a score without a provider prefill measurement.
 const evalContext = vm.createContext({
   document: {createElement: element, querySelector() {return {...element(), addEventListener(){}}}},

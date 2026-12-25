@@ -233,6 +233,137 @@ class Tests(unittest.TestCase):
         finally:
             s.HISTORY_DB.close();s.HISTORY_DB=None
 
+    def reader_fixture(self):
+        setting={'kind':'model-service-reader','name':'host-a-service','route':'compute-host',
+            'service_id':'host-a/model-service-next','resource_ids':['host-a/gpu-0'],
+            'reader':'var/service/tools/service-read.py','tail':40,'interval':5,'timeout':3}
+        def call(ident,turn,status,turn_state,attempt):
+            return {'id':ident,'seq':turn,'attempt':attempt,'status':status,'turn_state':turn_state,
+                'delivered':int(status=='complete'),'seat':'seat-'+str(turn),'model':'demo:lane-a',
+                'purpose':'foreground','accepted':'2026-01-02T03:04:05+00:00','lease':'lease_'+str(turn),
+                'grant':'g'+str(turn),'prompt':'PRIVATE'}
+        document={'as_of':'2026-01-02T03:30:00+00:00','service':'host-a/model-service-next',
+            'resource':'host-a/gpu-0','accepting':True,'totals':{'accepted':4},'claims':[],
+            'calls':[call('a1',1,'complete','active',1),call('a2',1,'running','active',2),
+                     call('b1',2,'queued','waiting',None),call('c1',3,'complete','held',1),
+                     call('d1',4,'complete','done',1)]}
+        s.SOURCES.pop('queue:host-a-service',None)
+        self.addCleanup(s.SOURCES.pop,'queue:host-a-service',None)
+        return setting,document
+
+    def test_model_service_reader_poll_fills_the_queue_row_the_pages_render(self):
+        setting,document=self.reader_fixture()
+        with patch.object(s,'ssh',return_value=json.dumps(document)) as ssh:
+            s.model_service_polls(setting,cycles=1)
+        self.assertEqual(ssh.call_args.args,('compute-host','python3 -IBS var/service/tools/service-read.py --tail 40'))
+        self.assertEqual(ssh.call_args.kwargs['timeout'],3)
+        source=s.SOURCES['queue:host-a-service']
+        self.assertEqual((source['ok'],source['sample'],source['queue_kind'],source['mode'],source['cadence']),
+            (True,s.stamp('2026-01-02T03:30:00+00:00'),'model','poll',5))
+        self.assertEqual((source['service_id'],source['resource_ids']),('host-a/model-service-next',['host-a/gpu-0']))
+        self.assertNotIn('error',source)
+        queue=s.CURRENT['queues'][source['source_id']]
+        self.assertEqual({k:v['state'] for k,v in queue['executions'].items()},
+            {'turn-1':'running','turn-2':'queued','turn-3':'held','turn-4':'complete'})
+        for wall in (True,False):
+            live=s.browser_snapshot(wall)['current']['queues'][source['source_id']]['executions']
+            self.assertEqual(set(live),{'turn-1','turn-2','turn-3'})
+        self.assertIn('turn-4',s.snapshot()['current']['queues'][source['source_id']]['executions'])
+        self.assertNotIn('queue',s.CURRENT)  # the compatibility alias stays the journal's
+        self.assertNotIn('PRIVATE',json.dumps(s.snapshot()['current']))
+        saved=json.loads(s.DB.execute("SELECT value FROM state_projection WHERE key='queues'").fetchone()[0])
+        self.assertEqual(saved[source['source_id']]['reader'],'model-service-reader')
+        self.assertEqual(s.DB.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)  # a sample invents no lifecycle
+
+    def test_failed_reads_keep_the_last_good_rows_and_sample_but_lose_coverage(self):
+        setting,document=self.reader_fixture()
+        import subprocess
+        with patch.object(s,'ssh',return_value=json.dumps(document)):
+            s.model_service_polls(setting,cycles=1)
+        good=dict(s.SOURCES['queue:host-a-service']);rows=dict(s.CURRENT['queues'][good['source_id']]['executions'])
+        partial={k:v for k,v in document.items() if k!='calls'}
+        for failure,error in ((subprocess.TimeoutExpired('sc-ssh',3),'TimeoutExpired'),
+                (RuntimeError('SSH observation failed: PRIVATE'),'RuntimeError'),
+                (OSError('PRIVATE'),'OSError'),
+                ('Traceback (most recent call last):\n PRIVATE','reader output is not JSON'),
+                (json.dumps(document)[:120],'reader output is not JSON'),
+                ('','reader printed nothing'),
+                (json.dumps(partial),'reader output has no call list'),
+                (json.dumps({**document,'service':'host-b/model-service-next'}),'reader describes another service')):
+            with self.subTest(error=error):
+                how={'side_effect':failure} if isinstance(failure,Exception) else {'return_value':failure}
+                with patch.object(s,'ssh',**how), patch('time.sleep'):
+                    s.model_service_polls(setting,cycles=2)
+                source=s.SOURCES['queue:host-a-service']
+                self.assertEqual((source['ok'],source['error'],source['sample']),(False,error,good['sample']))
+                self.assertGreaterEqual(source['checked'],good['checked'])
+                self.assertEqual((source['queue_kind'],source['source_id'],source['resource_ids']),
+                    ('model',good['source_id'],['host-a/gpu-0']))
+                self.assertEqual(s.CURRENT['queues'][good['source_id']]['executions'],rows)
+        with patch.object(s,'ssh',return_value=json.dumps({**document,'as_of':'2026-01-02T03:31:00+00:00','calls':[]})):
+            s.model_service_polls(setting,cycles=1)
+        source=s.SOURCES['queue:host-a-service']
+        self.assertEqual((source['ok'],source['sample'],'error' in source),(True,good['sample']+60,False))
+        self.assertEqual(s.CURRENT['queues'][good['source_id']]['executions'],{})
+
+    def test_model_service_reader_reads_never_overlap_and_a_bad_source_setting_only_marks_itself(self):
+        setting,document=self.reader_fixture()
+        active=[];peak=[]
+        def slow(*args,**kwargs):
+            active.append(1);peak.append(len(active));time.sleep(0.01);active.pop()
+            return json.dumps(document)
+        with patch.object(s,'ssh',side_effect=slow) as ssh, patch.object(s.model_service_reader,'INTERVAL',(0,60,30)):
+            started=time.time();s.model_service_polls({**setting,'interval':1,'timeout':1},cycles=2)
+        self.assertEqual((ssh.call_count,max(peak)),(2,1))
+        self.assertGreaterEqual(time.time()-started,1)  # the second read waited for its interval
+        s.CURRENT['queues']['taken']={'queue_kind':'model','executions':{'e':{'state':'running'}}}
+        with patch.object(s,'ssh',return_value=json.dumps(document)):
+            s.model_service_polls({**setting,'source_id':'taken'},cycles=1)
+        self.assertEqual(s.SOURCES['queue:host-a-service']['error'],'source identity already belongs to another reader')
+        self.assertEqual(s.CURRENT['queues']['taken']['executions'],{'e':{'state':'running'}})
+        with patch.object(s,'ssh') as ssh:
+            s.queue_source({**setting,'tail':None})
+        ssh.assert_not_called()
+        self.assertEqual(s.SOURCES['queue:host-a-service'],{'ok':False,'checked':s.SOURCES['queue:host-a-service']['checked'],
+            'queue_kind':'model','resource_ids':['host-a/gpu-0'],'error':'tail required'})
+
+    def test_a_hung_transport_is_stopped_at_the_timeout_and_a_real_reply_is_read(self):
+        setting,document=self.reader_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            helper=Path(folder)/'samcloud/bin/sc-ssh';helper.parent.mkdir(parents=True)
+            reply=Path(folder)/'reply.json';reply.write_text(json.dumps(document))
+            with patch.object(s,'ROOT',Path(folder)):
+                helper.write_text('#!/bin/sh\nexec sleep 30\n');helper.chmod(0o700)
+                started=time.time()
+                s.model_service_polls({**setting,'timeout':1},cycles=1)
+                self.assertLess(time.time()-started,10)
+                self.assertEqual((s.SOURCES['queue:host-a-service']['ok'],s.SOURCES['queue:host-a-service']['error']),(False,'TimeoutExpired'))
+                helper.write_text('#!/bin/sh\necho "$1" > "$0.args"\nexec cat '+str(reply)+'\n')
+                s.model_service_polls({**setting,'timeout':1},cycles=1)
+                self.assertTrue(s.SOURCES['queue:host-a-service']['ok'])
+                self.assertEqual(Path(str(helper)+'.args').read_text(),
+                    'compute-host -- python3 -IBS var/service/tools/service-read.py --tail 40\n')
+                helper.write_text('#!/bin/sh\nexit 255\n')
+                s.model_service_polls({**setting,'timeout':1},cycles=1)
+                self.assertEqual((s.SOURCES['queue:host-a-service']['ok'],s.SOURCES['queue:host-a-service']['error']),(False,'RuntimeError'))
+
+    def test_without_a_model_service_reader_the_queue_sources_start_as_before(self):
+        journal={'name':'host-a','route':'compute-host','journal':'/abs/queue.sqlite','service_id':'host-a/model-service','resource_ids':['host-a/gpu-0']}
+        image={'kind':'image-store','name':'host-a-images','route':'compute-host','store':'/abs/jobs.json','service_id':'host-a/image-service','resource_ids':['host-a/gpu-0']}
+        with patch.object(s,'queue_events') as journals, patch.object(s,'image_events') as images, \
+             patch.object(s,'model_service_polls') as polls, patch.object(s,'ssh') as ssh:
+            s.queue_source(journal);s.queue_source(image)
+            journals.assert_called_once_with(journal);images.assert_called_once_with(image)
+            polls.assert_not_called();ssh.assert_not_called()
+            s.queue_source({'kind':'mystery','name':'odd','resource_ids':['r']})
+        self.addCleanup(s.SOURCES.pop,'queue:odd',None)
+        self.assertEqual({k:v for k,v in s.SOURCES['queue:odd'].items() if k!='checked'},
+            {'ok':False,'queue_kind':'unknown','resource_ids':['r'],'error':'ValueError'})
+        # A journal queue's browser rows keep the journal's three live states only.
+        s.CURRENT['queues']={'q':{'queue_kind':'model','executions':{k:{'state':k} for k in ('queued','running','uncertain','held','complete')}}}
+        self.assertEqual(set(s.browser_snapshot(True)['current']['queues']['q']['executions']),{'queued','running','uncertain'})
+        self.assertEqual(s.ssh.__defaults__,(12,None))
+
     def test_two_host_lanes_keep_their_own_samples_and_legacy_host_still_works(self):
         s.CONFIG={'host':{'route':'slice-core','path':'/a/host.jsonl','resource_ids':['slice/gpu-0']},
                   'hosts':[{'name':'obelisk','route':'obelisk-services','path':'/b/host.jsonl','resource_ids':['obelisk/gpu-0']}]}

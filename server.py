@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE))
 import history as history_store
 import image_store
 import eval_watch
+import model_service_reader
 ROOT = Path(os.environ.get('OBSERVATORY_WORKSPACE', str(HERE.parent))).expanduser()
 STATE = Path(os.environ.get('OBSERVATORY_STATE', str(HERE / 'state'))).expanduser()
 CONFIG_PATH = Path(os.environ.get('OBSERVATORY_CONFIG', str(Path.home()/'.config/samcloud/compute-watch.json'))).expanduser()
@@ -515,17 +516,74 @@ def image_events(setting):
         time.sleep(5)  # Viewer reconnect only; no workload dispatch or state poll.
 
 
+def source_error(exc):
+    """Fixed reader refusals are shown as written; anything else by type only."""
+    return str(exc) if isinstance(exc, model_service_reader.ReadError) else type(exc).__name__
+
+
+def model_service_read(setting, source_name):
+    """One bounded read of a service's own reader, folded into its queue row.
+
+    `setting` comes from model_service_reader.settings. A refused or failed
+    read raises before anything is replaced, so the last good rows remain.
+    """
+    text = ssh(setting['route'], shlex.join(model_service_reader.command(setting)),
+               timeout=setting['timeout'], stdin=subprocess.DEVNULL)
+    projection = model_service_reader.project(model_service_reader.parse(text), setting)
+    source_id = setting['source_id']
+    with LOCK:
+        previous = CURRENT.setdefault('queues', {}).get(source_id)
+        if previous is not None and previous.get('reader') != model_service_reader.KIND:
+            raise model_service_reader.ReadError('source identity already belongs to another reader')
+        CURRENT['queues'][source_id] = projection
+        if previous is None or any(previous.get(k) != v for k, v in projection.items() if k != 'observed_at'):
+            save_projection('queues'); DB.commit()
+        SOURCES[source_name] = {'ok': True, 'checked': time.time(), 'sample': projection['observed_at'],
+            'mode': 'poll', 'cadence': setting['interval'], 'queue_kind': 'model',
+            'reader': model_service_reader.KIND, 'source_id': source_id,
+            'service_id': setting['service_id'], 'resource_ids': setting['resource_ids']}
+    changed()
+    return projection['observed_at']
+
+
+def model_service_polls(setting, cycles=None):
+    """One thread per source: reads never overlap, and each has a hard limit."""
+    setting = model_service_reader.settings(setting)
+    source_name = 'queue:'+setting['name']
+    described = {'mode': 'poll', 'cadence': setting['interval'], 'queue_kind': 'model',
+        'reader': model_service_reader.KIND, 'source_id': setting['source_id'],
+        'service_id': setting['service_id'], 'resource_ids': setting['resource_ids']}
+    with LOCK:
+        SOURCES.setdefault(source_name, {'ok': False, 'checked': time.time(), **described})
+    while cycles is None or cycles > 0:
+        started = time.time()
+        try:
+            model_service_read(setting, source_name)
+        except Exception as exc:
+            # Keep the last good `sample`: `checked` says when we last tried.
+            with LOCK:
+                SOURCES[source_name] = {**SOURCES.get(source_name, {}), **described, 'ok': False,
+                    'checked': time.time(), 'error': source_error(exc)}
+            changed()
+        if cycles is not None:
+            cycles -= 1
+            if not cycles: break
+        time.sleep(max(1, setting['interval'] - (time.time()-started)))
+
+
 def queue_source(setting):
     kind = setting.get('kind', 'model-journal')
     try:
         if kind == 'model-journal': queue_events(setting)
         elif kind == 'image-store': image_events(setting)
+        elif kind == model_service_reader.KIND: model_service_polls(setting)
         else: raise ValueError('unsupported queue reader kind')
     except Exception as exc:
         with LOCK:
-            SOURCES['queue:'+setting['name']] = {'ok': False, 'checked': time.time(),
-                'queue_kind': 'image' if kind == 'image-store' else 'unknown',
-                'resource_ids': setting.get('resource_ids', []), 'error': type(exc).__name__}
+            SOURCES['queue:'+str(setting.get('name'))] = {'ok': False, 'checked': time.time(),
+                'queue_kind': 'image' if kind == 'image-store' else
+                              'model' if kind == model_service_reader.KIND else 'unknown',
+                'resource_ids': setting.get('resource_ids', []), 'error': source_error(exc)}
         changed()
 
 def close_streams():
@@ -683,9 +741,9 @@ def resource():
         CURRENT.pop('resource',None)
     return time.time()
 
-def ssh(target, command):
+def ssh(target, command, timeout=12, stdin=None):
     p = subprocess.run([str(ROOT/'samcloud/bin/sc-ssh'), f'{target} -- {command}'],
-                       capture_output=True, timeout=12)
+                       capture_output=True, stdin=stdin, timeout=timeout)
     if p.returncode:
         raise RuntimeError('SSH observation failed')
     return p.stdout.decode(errors='replace')
@@ -773,9 +831,11 @@ def browser_snapshot(wall=False):
         def live_queue(queue):
             if 'executions' not in queue:
                 return queue.copy()
+            live = (model_service_reader.LIVE_STATES if queue.get('reader') == model_service_reader.KIND
+                    else ('queued', 'running', 'uncertain'))
             return {**queue, 'executions': {
                 key: row for key, row in queue['executions'].items()
-                if row.get('state') in ('queued', 'running', 'uncertain')}}
+                if row.get('state') in live}}
         if 'queues' in CURRENT:
             current.pop('queue', None)  # the old alias duplicates a source
             current['queues'] = {key: live_queue(q) for key, q in CURRENT['queues'].items()

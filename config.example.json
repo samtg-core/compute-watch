@@ -23,6 +23,17 @@
       "service_id": "host-a/image-service",
       "resource_ids": ["host-a/gpu-0"],
       "store": "/Users/service/var/images/jobs.json"
+    },
+    {
+      "kind": "model-service-reader",
+      "name": "host-a-service-next",
+      "route": "compute-host",
+      "service_id": "host-a/model-service-next",
+      "resource_ids": ["host-a/gpu-0"],
+      "reader": "var/model-service-next/tools/service-read.py",
+      "tail": 40,
+      "interval": 30,
+      "timeout": 12
     }
   ],
   "rails": []
