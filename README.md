@@ -355,8 +355,8 @@ Open `/utilisation` with the viewer key. Each track is one registry resource,
 and each bar is the memory its leases reserved in that stretch of time, stacked
 by lane: the lease's service, or its holder when it named no service. The
 default window is last night, 18:00 to 08:00 local time. The window control
-also offers 6, 12 and 24 hours, 3 days and 7 days, and Earlier and Later step
-back and forward by one window. Device and Lane filter the tracks. Selecting a
+also offers 6, 12 and 24 hours, 3 days and 7 days. Earlier and Later step by
+one window, or by a whole day on last night, so each step is another night. Device and Lane filter the tracks. Selecting a
 track lists that device's lanes, one row each, with every lease as a bar: its
 model, size, holder and times are in the bar's tooltip.
 
@@ -378,8 +378,9 @@ built from data the viewer already retains, and it has these limits:
   stretch while others did.
 - Ticks are kept per resource and minute in a small `resource_ticks` table,
   filled as events arrive and, once, from `plane-events.jsonl` at startup.
-- More than eight lanes on a page reuse colours; the legend under each track
-  and the tooltips name them.
+- A lane's colour comes from its name, so it is the same in every window. In
+  one track the seven lanes that reserved most have a colour each and the rest
+  share grey; the tooltips name every lane.
 
 ### Unscored provider controls
 

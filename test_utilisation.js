@@ -21,7 +21,14 @@ same('windowFor("night",T.ten,null)',{start:at(18,24),end:at(8)});
 same('windowFor("night",T.three,null)',{start:at(18,24),end:at(8)});  // the night in progress
 same('windowFor("night",T.ten,T.prevEight)',{start:at(18,23),end:at(8,24)});  // stepped back one night
 same('windowFor("6",T.ten,null)',{start:at(4),end:at(10)});
-console.log('4 window checks passed');
+// Earlier and Later on a night move a whole day; other windows move by their own length.
+context.N={start:at(18,24),end:at(8)};
+assert.equal(run('stepped("night",N,-1,T.ten)'),at(8,24));
+assert.equal(run('stepped("night",{start:0,end:T.prevEight},1,T.ten)'),at(8));
+assert.equal(run('stepped("night",N,1,T.ten)'),null);                  // tomorrow night hasn't started
+assert.equal(run('stepped("6",{start:T.ten-6*3600,end:T.ten-1},-1,T.ten)'),at(10)-1-(6*3600-1));
+assert.equal(run('stepped("6",{start:T.ten-6*3600,end:T.ten},1,T.ten)'),null);
+console.log('9 window and step checks passed');
 
 const range={start:at(0),end:at(4),bucket_seconds:3600,buckets:4,now:at(4)};
 context.R={resource_id:'obelisk-services/gpu-0',memory_total_mb:null,reserved:[1024,0,0,0],unknown:[0,2048,0,0],
@@ -35,7 +42,14 @@ assert.match(run('bucketText({...R,reporting:[1,1,1,1]},2,RANGE,OBS,"")'),/no le
 assert.equal(run('scaleFor(R)'),2048);                                 // unknown device memory: scale to the peak
 assert.equal(run('scaleFor({...R,memory_total_mb:8192})'),8192);
 assert.equal(run('name(R)'),'Obelisk');
-console.log('8 wording and scale checks passed');
+// Colours: stable by name, distinct within a track, the smallest lanes share one.
+context.M={services:Object.fromEntries(Array.from({length:10},(_,n)=>['host/lane-'+n,[10-n]]))};
+const map=JSON.parse(run('JSON.stringify(colours(M))'));
+assert.equal(new Set(Object.values(map).slice(0,7)).size,7);
+assert.deepEqual(['host/lane-7','host/lane-8','host/lane-9'].map(s=>map[s]),[7,7,7]);
+assert.equal(run('colours({services:{"host/lane-0":[1]}})["host/lane-0"]'),run('hue("host/lane-0")'));  // alone, a lane has its own hue
+assert.equal(run('colours({services:{"host/lane-0":[1],"other/x":[9]}})["other/x"]'),run('hue("other/x")'));
+console.log('12 wording, scale and colour checks passed');
 
 run('data='+JSON.stringify({range,observed:[true,true,true,false],future:[false,false,false,false],
   resources:[{...context.R,device_id:'obelisk',registry_fresh:true,
@@ -47,7 +61,7 @@ const groups=tracks[0].children[1].children.filter(e=>e.tag==='g');
 assert.equal(groups.length,4);
 assert.ok(groups[3].children.some(e=>e.attrs.class==='gap'));          // the unobserved bucket is hatched
 assert.ok(!groups[3].children.some(e=>/^s\d$/.test(e.attrs.class)));   // and draws no reservation
-assert.ok(groups[0].children.some(e=>e.attrs.class==='s0'));
+assert.ok(groups[0].children.some(e=>/^s[0-6]$/.test(e.attrs.class)));
 assert.match(elements.get('status').textContent,/60 min of this window not observed/);
 assert.match(tracks[0].children[0].children[0].textContent,/a lease held 33% of observed time · peak 1\.0 GB · device memory unknown/);
 const detail=elements.get('detail');

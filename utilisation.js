@@ -36,11 +36,27 @@ function scaleFor(r) {
   for (let i = 0; i < r.reserved.length; i++) peak = Math.max(peak, r.reserved[i] + r.unknown[i]);
   return peak || 1;
 }
-// One colour per lane across every device, so a lane reads the same on each track.
-function palette() { return [...new Set(data.resources.flatMap(r => Object.keys(r.services)))].sort(); }
+// A lane's colour comes from its name, so it is the same in every window and on
+// every device. Within one track the seven lanes that reserved most keep a colour
+// each (a clash moves the smaller lane to the next free one); the rest share grey.
+const COLOURS = 7, OTHER = 7;
+function hue(text) { let h = 0; for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % COLOURS; }
+function colours(r) {
+  const total = s => r.services[s].reduce((a, b) => a + b, 0);
+  const ranked = Object.keys(r.services).sort((a, b) => total(b) - total(a) || a.localeCompare(b));
+  const map = {}, taken = new Set();
+  for (const s of ranked.slice(0, COLOURS)) {
+    let c = hue(s); while (taken.has(c)) c = (c + 1) % COLOURS;
+    taken.add(c); map[s] = c;
+  }
+  for (const s of ranked.slice(COLOURS)) map[s] = OTHER;
+  return map;
+}
 function legend(r, only) {
-  const all = palette(), box = el('div', null, 'legend');
-  for (const s of services(r, only)) { const item = el('span', s); item.prepend(svgDot(all.indexOf(s) % 8)); box.append(item); }
+  const map = colours(r), box = el('div', null, 'legend'), named = services(r, only).filter(s => map[s] !== OTHER);
+  const rest = services(r, only).filter(s => map[s] === OTHER);
+  for (const s of named.sort((a, b) => a.localeCompare(b))) { const item = el('span', s); item.prepend(svgDot(map[s])); box.append(item); }
+  if (rest.length) { const item = el('span', rest.length === 1 ? rest[0] : `${rest.length} smaller lanes`); item.prepend(svgDot(OTHER)); box.append(item); }
   return box;
 }
 function svgDot(n) { const d = svg('svg', {viewBox: '0 0 10 10', class: 'dot'}); d.append(svg('rect', {x: 0, y: 0, width: 10, height: 10, rx: 2, class: 's' + n})); return d; }
@@ -60,7 +76,7 @@ function bucketText(r, i, range, observed, only) {
 function drawTrack(r, only) {
   const range = data.range, n = range.buckets, H = 84, W = 1000, w = W / n, top = scaleFor(r);
   const box = svg('svg', {viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img'});
-  const names = palette();
+  const map = colours(r);
   for (let i = 0; i < n; i++) {
     if (data.future[i]) continue;
     const x = i * w, g = svg('g', {});
@@ -70,7 +86,7 @@ function drawTrack(r, only) {
     let y = H;
     for (const s of services(r, only)) {
       const h = Math.min(H, r.services[s][i] / top * H); if (h <= 0) continue;
-      y -= h; g.append(svg('rect', {x, y: Math.max(0, y), width: w + .3, height: h, class: 's' + names.indexOf(s) % 8}));
+      y -= h; g.append(svg('rect', {x, y: Math.max(0, y), width: w + .3, height: h, class: 's' + map[s]}));
     }
     if (!only && r.unknown[i] > 0) {
       const h = Math.min(y, r.unknown[i] / top * H); g.append(svg('rect', {x, y: y - h, width: w + .3, height: h, class: 'ended-unknown'}));
@@ -161,6 +177,16 @@ function render() {
   if (!rows.length) $('tracks').replaceChildren(el('p', 'No device matches these filters in this window.', 'key'));
   renderDetail(only);
 }
+// The window's new end after Earlier (-1) or Later (+1); null means "follow now".
+// A night steps by a whole day, so each step is the night before or after.
+function stepped(choice, range, direction, now) {
+  if (choice === 'night') {
+    const end = range.end + direction * 86400;
+    return end - 14 * 3600 > now ? null : end;
+  }
+  const end = range.end + direction * (range.end - range.start);
+  return end >= now ? null : end;
+}
 async function load() {
   if (loading) return;
   loading = true;
@@ -175,9 +201,7 @@ async function load() {
   } catch { $('status').textContent = 'Could not load · retrying'; } finally { loading = false; }
 }
 function step(direction) {
-  const w = data ? data.range : windowFor($('span').value, Date.now() / 1000, endAt);
-  endAt = w.end + direction * (w.end - w.start);
-  if (endAt >= Date.now() / 1000 && $('span').value !== 'night') endAt = null;
+  endAt = stepped($('span').value, data ? data.range : windowFor($('span').value, Date.now() / 1000, endAt), direction, Date.now() / 1000);
   load();
 }
 if (typeof document !== 'undefined' && $('span').addEventListener) {

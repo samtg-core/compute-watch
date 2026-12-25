@@ -14,7 +14,7 @@ select,button,input{background:var(--card);color:var(--ink);border:1px solid var
 .lane{display:grid;grid-template-columns:minmax(140px,220px) 1fr;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #21262d}
 .lane span{font-size:13px;overflow-wrap:anywhere}.lane small{display:block;color:var(--dim)}
 .held{fill:#388bfd}.ended-unknown{fill:#d29922;fill-opacity:.55}.waiting{fill:#f85149}.gap{fill:#484f58;fill-opacity:.45}.frame{fill:none;stroke:#30363d}
-.s0{fill:#388bfd}.s1{fill:#3fb950}.s2{fill:#a371f7}.s3{fill:#db6d28}.s4{fill:#39c5cf}.s5{fill:#d2a8ff}.s6{fill:#e3b341}.s7{fill:#8b949e}
+.s0{fill:#388bfd}.s1{fill:#3fb950}.s2{fill:#a371f7}.s3{fill:#db6d28}.s4{fill:#39c5cf}.s5{fill:#f778ba}.s6{fill:#e3b341}.s7{fill:#6e7681}
 form{max-width:420px;margin:80px auto}form input{width:100%;padding:10px;font-size:16px}form button{margin-top:10px}
 footer{margin-top:14px}footer a{color:var(--dim)}ul.leases{list-style:none;margin:8px 0 0;padding:0;font-size:13px;color:var(--dim)}ul.leases li{padding:2px 0}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;color:var(--dim);font-size:12px}.legend .dot{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
