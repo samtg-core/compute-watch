@@ -97,11 +97,13 @@ def waiting_behind(current, sources, now):
 
 def uncertain_calls(current, sources, now):
     """A call its service can't confirm the end of. The service holds the device
-    for it and starts nothing else, so it matters before anyone has waited."""
+    for it and starts nothing else, so it matters before anyone has waited.
+    Journal rows only: there it is the service's own word. A reader row reads
+    `uncertain` when this viewer doesn't recognise the turn's state."""
     items = list(_model_rows(current, sources, now))
     found = []
-    for service, key, row, _ in sorted(items, key=lambda item: (_since(item[2]) or 0, item[1])):
-        if row.get('state') != 'uncertain':
+    for service, key, row, from_reader in sorted(items, key=lambda item: (_since(item[2]) or 0, item[1])):
+        if from_reader or row.get('state') != 'uncertain':
             continue
         behind = [other for name, _, other, _ in items
                   if name == service and other.get('resource_id') == row['resource_id'] and other.get('state') == 'queued']

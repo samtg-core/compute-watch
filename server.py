@@ -213,7 +213,8 @@ def queue_event(row,source_id,service_id=None):
             if value['seq']>max(state.get('baseline_cursor',0),previous) and not replay:
                 state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
                     'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource'), 'model':value.get('model'),
-                    'state_at':value.get('at')}
+                    # A repeat of the same state doesn't restart its clock.
+                    'state_at':known['state_at'] if known and known['state']==value['state'] and known.get('state_at') is not None else value.get('at')}
                 if value['state'] not in QUEUE_LIVE_STATES:
                     drop_finished(state['executions'])
         if value['seq']>state.get('last_event_seq',0):

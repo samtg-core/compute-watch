@@ -81,6 +81,13 @@ class AttentionTests(unittest.TestCase):
         wait=kinds['waiting_behind_turn']
         self.assertEqual((wait['level'],wait['waiting'],wait['longest_wait_s'],wait['holders'][0]['last_call_s']),('attention',2,21590,21600))
 
+    def test_a_reader_turn_in_an_unrecognised_state_is_not_called_an_uncertain_call(self):
+        turns={'turn-1':turn('uncertain','deepseek',6600,900),'turn-2':turn('queued','producer',1200,1200)}
+        current,sources=world(turns)
+        self.assertEqual(a.uncertain_calls(current,sources,NOW),[])
+        states=a.derive(current,sources,NOW)['states']           # it still counts as a holder, by time
+        self.assertEqual([(x['kind'],x['level'],x['holders'][0]['state']) for x in states],[('waiting_behind_turn','attention','uncertain')])
+
     def test_journal_calls_waiting_with_no_visible_holder_are_shown_but_not_marked(self):
         row=self.one({'1ef9':self.journal('queued','producer',900)})[0]
         self.assertEqual((row['level'],row['waiting']),('info',1))   # a journal can't show a turn between calls

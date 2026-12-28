@@ -510,6 +510,11 @@ class Tests(unittest.TestCase):
         s.queue_event({'event':{'kind':'execution','execution_id':'waiting','grant_id':'g','owner':'creative','model':'text',
             'resource':'host/gpu','reason':None,'state':'uncertain','seq':2,'at':40.0}},'source')
         self.assertEqual((calls['waiting']['state'],calls['waiting']['state_at']),('uncertain',40.0))
+        again={'kind':'execution','execution_id':'waiting','grant_id':'g','owner':'creative','model':'text','resource':'host/gpu','reason':None}
+        s.queue_event({'event':{**again,'state':'uncertain','seq':3,'at':50.0}},'source')
+        self.assertEqual((calls['waiting']['seq'],calls['waiting']['state_at']),(3,40.0))  # same state: its clock runs on
+        s.queue_event({'event':{**again,'state':'complete','seq':4,'at':60.0}},'source')
+        self.assertEqual(calls['waiting']['state_at'],60.0)
 
     def test_a_failed_checkpoint_keeps_its_cursors_pending(self):
         s.PENDING_QUEUE_CURSORS.clear()
