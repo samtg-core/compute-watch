@@ -167,7 +167,8 @@ function renderAttention() {
   const view = state.attention, box = $('attention'), head = $('attention-head');
   const states = view?.states || [], unknown = [...(view?.judged?.queues_unknown || []), ...(view?.judged?.rails_unknown || [])];
   const undated = Object.entries(view?.judged?.queued_without_time || {});
-  box.hidden = head.hidden = !states.length && !unknown.length && !undated.length;
+  const partial = Object.entries(view?.judged?.queues_incomplete || {});
+  box.hidden = head.hidden = !states.length && !unknown.length && !undated.length && !partial.length;
   const cards = states.map(a => {
     const card = el('div', null, 'card'), [title, detail] = attentionText(a);
     card.append(el('div', title, a.level === 'attention' ? 'warn' : ''), el('div', detail, 'row'));
@@ -176,6 +177,11 @@ function renderAttention() {
   if (unknown.length) {
     const card = el('div', null, 'card');
     card.append(el('div', 'Not judged'), el('div', unknown.join(', ') + ' · source not fresh, so nothing is claimed', 'row'));
+    cards.push(card);
+  }
+  if (partial.length) {
+    const card = el('div', null, 'card');
+    card.append(el('div', 'Incomplete read', 'warn'), el('div', partial.map(([s, n]) => `${s} · ${n} open calls or turns not shown by its reader`).join(', '), 'row'));
     cards.push(card);
   }
   if (undated.length) {

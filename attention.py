@@ -154,6 +154,9 @@ def derive(current, sources, now):
                       + rail_states(current, sources, now),
             'judged': {'queues': sorted(name for name in queues if _fresh(sources[name], now)),
                        'queues_unknown': sorted(name for name in queues if not _fresh(sources[name], now)),
+                       # Fresh, but its reader said it could not print every open call.
+                       'queues_incomplete': {name: sources[name]['incomplete'] for name in sorted(queues)
+                                             if _fresh(sources[name], now) and sources[name].get('incomplete') is not None},
                        'queued_without_time': undated(current, sources, now),
                        'rails': sorted(name for name in rails if _fresh(sources[name], now)),
                        'rails_unknown': sorted(name for name in rails if not _fresh(sources[name], now))},

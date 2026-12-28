@@ -275,6 +275,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(saved[source['source_id']]['reader'],'model-service-reader')
         self.assertEqual(s.DB.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)  # a sample invents no lifecycle
 
+    def test_a_bounded_view_that_left_rows_out_marks_its_source_incomplete(self):
+        setting,document=self.reader_fixture()
+        view={'mode':'bounded','version':1,'complete':False,'folded':0,'omitted':{'waiting':7}}
+        turns=[{'seq':n,'seat':'seat-'+str(n),'calls':9,'delivered':1,'turn_state':'active','latest':{'status':'complete'}}
+               for n in sorted({c['seq'] for c in document['calls']})]
+        with patch.object(s,'ssh',return_value=json.dumps({**document,'view':view,'turns':turns})):
+            s.model_service_polls(setting,cycles=1)
+        source=s.SOURCES['queue:host-a-service']
+        self.assertEqual((source['ok'],source['incomplete']),(True,7))
+        self.assertEqual(s.browser_snapshot(True)['attention']['judged']['queues_incomplete'],{'queue:host-a-service':7})
+        with patch.object(s,'ssh',return_value=json.dumps({**document,'view':{**view,'complete':True,'omitted':{}},'turns':turns})):
+            s.model_service_polls(setting,cycles=1)
+        self.assertNotIn('incomplete',s.SOURCES['queue:host-a-service'])   # cleared by the next complete read
+
     def test_failed_reads_keep_the_last_good_rows_and_sample_but_lose_coverage(self):
         setting,document=self.reader_fixture()
         import subprocess

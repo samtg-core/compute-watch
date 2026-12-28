@@ -58,6 +58,11 @@ class AttentionTests(unittest.TestCase):
         view=a.derive(current,sources,NOW)
         self.assertEqual(view['judged']['queues_unknown'],['queue:host'])   # said, not shown as clean
         self.assertNotIn('queue:images',view['judged']['queues']+view['judged']['queues_unknown'])
+        self.assertEqual(view['judged']['queues_incomplete'],{})
+        current,sources=world(waiting);sources['queue:host']['incomplete']=504
+        self.assertEqual(a.derive(current,sources,NOW)['judged']['queues_incomplete'],{'queue:host':504})   # a reader that left rows out is said
+        sources['queue:host']['checked']=NOW-500
+        self.assertEqual(a.derive(current,sources,NOW)['judged']['queues_incomplete'],{})   # stale: already under unknown
         journal={'call-1':{'state':'queued','owner':'producer','resource_id':'host/gpu'}}  # no time at all
         self.assertEqual(self.one(journal),[])
         current,sources=world(journal)

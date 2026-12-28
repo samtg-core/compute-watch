@@ -230,6 +230,26 @@ map a model journal fills, keyed `turn-<seq>`, with `queue_kind: "model"`:
 | `first_accepted`, `latest_accepted` | accepted time of the earliest call in the tail and of the latest call, Unix seconds |
 | `turn`, `turn_state`, `call_state` | the turn number and the service's own words for the turn and its latest call |
 
+**Bounded views.** A reader that prints every call of an unfinished turn grows
+with the turn, and one long turn can pass the 5000-call limit: the read is then
+refused and the queue goes unjudged. A reader may instead print a bounded view:
+`view` with `mode: "bounded"` and `complete` (true or false), and a `turns`
+list with one summary per turn. A summary needs `seq`, `seat`, `calls` and
+`delivered`; `turn_state`, `model`, `grant`, `generations`, `first_accepted`,
+`last_accepted` and `latest` (`status`, `lease`) are kept when well formed.
+Such a reader keeps every undelivered call, and the latest call of every
+unfinished turn, in `calls`, and folds the rest into the summaries. For a
+summarised turn, `calls` and `delivered` are the turn's true totals,
+`calls_seen` equals `calls`, `first_accepted` is the turn's real first call,
+`rows` says how many of its calls were printed, and `calls_exact` is true. The
+queue row carries `coverage` (`complete`, `folded`, `omitted`). When the reader
+says `complete: false` it could not print every open call: the source row gets
+`incomplete` with the count left out, `attention.judged.queues_incomplete`
+lists it, and the wall shows "Incomplete read". A turn that is summarised with
+none of its calls printed reads `uncertain`. A plain tail document, with no
+`view`, is handled exactly as before. The entry's `reader` path chooses which
+reader runs; the command the viewer sends is the same.
+
 The pages count these rows with journal calls: `running` and `queued` turns
 join the gateway call counts for their resource. The wall also lists each
 running, held and unknown-state turn with its call count, delivered count,

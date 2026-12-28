@@ -132,6 +132,54 @@ def _call(row):
             'accepted': _time(row.get('accepted'))}
 
 
+def _summary(row):
+    """One turn of a bounded view: the reader's own counts over every call of
+    the turn, including the ones it no longer prints as rows."""
+    if not isinstance(row, dict):
+        raise ReadError('turn summary is not an object')
+    turn, seat, calls = row.get('seq'), _token(row.get('seat')), _number(row.get('calls'))
+    delivered = _number(row.get('delivered'))
+    if (type(turn) is not int or turn < 0 or seat is None or not calls
+            or delivered is None or delivered > calls):
+        raise ReadError('turn summary is missing its identity or counts')
+    latest = row.get('latest') if isinstance(row.get('latest'), dict) else {}
+    turn_state, status = row.get('turn_state'), latest.get('status')
+    return {'turn': turn, 'seat': seat, 'calls': calls, 'delivered': delivered,
+            'turn_state': turn_state if turn_state in TURN_STATES else None,
+            'call_state': status if status in CALL_STATES else None,
+            'model': _token(row.get('model')), 'grant': _token(row.get('grant')),
+            'lease': _token(latest.get('lease')),
+            'generations': _number(row.get('generations')),
+            'first_accepted': _time(row.get('first_accepted')),
+            'last_accepted': _time(row.get('last_accepted'))}
+
+
+def _coverage(document):
+    """(coverage, summaries by turn) for a bounded view, (None, {}) for a plain tail.
+
+    A bounded view prints every undelivered call and each open turn's latest
+    call as rows and one summary per turn for the rest. When even those rows
+    passed the reader's limit it says `complete: false`: kept here, never hidden.
+    """
+    view = document.get('view')
+    if not isinstance(view, dict) or view.get('mode') != 'bounded':
+        return None, {}
+    listed, complete = document.get('turns'), view.get('complete')
+    if not isinstance(listed, list) or type(complete) is not bool:
+        raise ReadError('bounded view has no turn summaries or coverage')
+    if len(listed) > MAX_CALLS:
+        raise ReadError('reader output has too many turns')
+    summaries = {}
+    for row in listed:
+        summary = _summary(row)
+        if summary['turn'] in summaries:
+            raise ReadError('turn summarised twice')
+        summaries[summary['turn']] = summary
+    omitted = view.get('omitted') if isinstance(view.get('omitted'), dict) else {}
+    return {'mode': 'bounded', 'complete': complete, 'folded': _number(view.get('folded')),
+            'omitted': sum(n for n in omitted.values() if _number(n) is not None)}, summaries
+
+
 def _turn_state(turn_states, latest):
     """One of the viewer's states. Anything unrecognised is uncertain, not idle."""
     if None in turn_states or len(turn_states) != 1 or latest['status'] is None:
@@ -172,6 +220,7 @@ def project(document, setting):
         raise ReadError('reader output has no call list')
     if len(rows) > MAX_CALLS:
         raise ReadError('reader output has too many calls')
+    coverage, summaries = _coverage(document)
     turns = {}
     for position, row in enumerate(rows):
         call = _call(row)
@@ -201,9 +250,33 @@ def project(document, setting):
             'delivered': sum(c['delivered'] for c in calls),
             'first_accepted': min(accepted, default=None),
             'latest_accepted': latest['accepted']}
+    for number, summary in summaries.items():
+        row = executions.get(f'turn-{number}')
+        if row is None:
+            # Summarised with none of its calls printed: only a view that left
+            # rows out does this. Its latest call is not visible, so it is
+            # uncertain here whatever the summary says, and it stays listed.
+            if coverage['complete']:
+                raise ReadError('complete view has a turn without its calls')
+            row = executions[f'turn-{number}'] = {
+                'state': 'uncertain', 'owner': summary['seat'], 'model': summary['model'],
+                'resource_id': resource, 'grant_id': summary['grant'], 'lease_id': summary['lease'],
+                'turn': number, 'turn_state': summary['turn_state'], 'call_state': summary['call_state'],
+                'purpose': None, 'calls_seen': 0, 'latest_accepted': summary['last_accepted']}
+        elif row['owner'] != summary['seat'] or summary['calls'] < row['calls_seen']:
+            raise ReadError('turn summary does not match its calls')
+        # The summary counts every call of the turn, so these are exact: the
+        # true total, the true delivered count and the turn's real first call.
+        row.update(rows=row['calls_seen'], calls=summary['calls'], calls_seen=summary['calls'],
+                   delivered=summary['delivered'], calls_exact=True,
+                   generations=summary['generations'])
+        if summary['first_accepted'] is not None:
+            row['first_accepted'] = summary['first_accepted']
+        row.setdefault('first_accepted', None)
     totals = document.get('totals') if isinstance(document.get('totals'), dict) else {}
     claims = document.get('claims') if isinstance(document.get('claims'), list) else []
-    return {'source_id': setting['source_id'], 'service_id': setting['service_id'],
+    return {**({'coverage': coverage} if coverage else {}),
+            'source_id': setting['source_id'], 'service_id': setting['service_id'],
             'resource_ids': list(setting['resource_ids']), 'queue_kind': 'model',
             'reader': KIND, 'observed_at': sample, 'executions': executions,
             'accepting': document['accepting'] if isinstance(document.get('accepting'), bool) else None,

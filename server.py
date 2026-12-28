@@ -616,6 +616,9 @@ def model_service_read(setting, source_name):
             'mode': 'poll', 'cadence': setting['interval'], 'queue_kind': 'model',
             'reader': model_service_reader.KIND, 'source_id': source_id,
             'service_id': setting['service_id'], 'resource_ids': setting['resource_ids']}
+        if projection.get('coverage') and not projection['coverage']['complete']:
+            # The read worked and its reader left mandatory rows out. Say so on the source.
+            SOURCES[source_name]['incomplete'] = projection['coverage']['omitted']
     changed()
     return projection['observed_at']
 
