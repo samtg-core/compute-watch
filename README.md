@@ -230,6 +230,51 @@ map a model journal fills, keyed `turn-<seq>`, with `queue_kind: "model"`:
 | `first_accepted`, `latest_accepted` | accepted time of the earliest call in the tail and of the latest call, Unix seconds |
 | `turn`, `turn_state`, `call_state` | the turn number and the service's own words for the turn and its latest call |
 
+**Bounded views.** A reader that prints every call of an unfinished turn grows
+with the turn, and one long turn can pass the 5000-call limit: the read is then
+refused and the queue goes unjudged. A reader may instead print a bounded view:
+`view` with `mode: "bounded"`, `complete` and `fits` (each true or false) and
+`omitted` (`calls`, `turns`, `images`), and a `turns` list with one summary per
+turn. A summary needs `seq`, `seat`, `calls` and `delivered`; `turn_state`,
+`model`, `grant`, `generations`, `first_accepted`, `last_accepted` and `latest`
+(`id`, `status`, `lease`) are kept when well formed. Such a reader keeps every
+call that is not delivered history, and the latest call of every unfinished
+turn, in `calls`, and folds the rest into the summaries.
+
+For a summarised turn, `calls` and `delivered` are the turn's true totals,
+`calls_seen` equals `calls`, `first_accepted` is the turn's real first call,
+`rows` says how many of its calls were printed, and `calls_exact` is true. The
+queue row carries `coverage`: `complete`, `folded`, and `omitted_calls`,
+`omitted_turns` and `omitted_images`. Those three are different units of one
+shortfall (a call and its turn's summary can both be left out), so they are
+shown side by side and never added.
+
+- **Incomplete.** When the reader says `complete: false` it could not print
+  every mandatory row. The read is kept, the source row gets `incomplete` with
+  the three counts, `attention.judged.queues_incomplete` lists it, and the wall
+  shows "Incomplete read".
+- **Does not fit.** When the reader says `fits: false` it could show nothing
+  truthfully. The read is refused, so the source is listed as not judged and
+  the last good rows stay. An empty call list from such a view is never read
+  as an empty queue.
+- **A turn whose latest call is not shown.** The summary names the turn's
+  latest call. If that call is not among the rows, the rows can't say what the
+  turn is doing now, so no held, running or queued claim is made: the turn
+  reads `uncertain` with `state_reason: "partial_view"`, at the summary's true
+  last accepted time. A view that calls itself complete while hiding an open
+  turn's latest call is refused.
+- **Why a turn reads `uncertain`.** `state_reason` is `service_uncertain` when
+  the service itself calls one of the turn's calls uncertain, `unrecognised`
+  when this viewer does not know the state, and `partial_view` as above. Only
+  the first is reported as a `call_uncertain` state.
+
+A plain tail document, with no `view`, is handled as before, with
+`state_reason` added to a turn that reads `uncertain`. The entry's `reader`
+path chooses which reader runs; the command the viewer sends is the same.
+**Order:** install a viewer with this support first, and only then point an
+entry at a reader that prints a bounded view. An older viewer accepts the
+document but would show an incomplete view as a clean one.
+
 The pages count these rows with journal calls: `running` and `queued` turns
 join the gateway call counts for their resource. The wall also lists each
 running, held and unknown-state turn with its call count, delivered count,
@@ -359,7 +404,7 @@ thresholds.
 | `kind` | Meaning | `level` |
 | --- | --- | --- |
 | `waiting_behind_turn` | On one resource, turns have waited ten minutes or more for capacity. It carries how many, the longest wait, who is waiting, and each open turn on the device with how long it has been open (`open_at_least` when the reader's tail doesn't reach its first call) and when its latest call was accepted. | `info` while any holder has a call running, however long that call takes, or is between calls with one accepted in the last ten minutes. `attention` when every holder is between calls or in an unknown state with none accepted for ten minutes, or when no open turn is visible at all. A row carries when a call was accepted and nothing about generation, so a running call can't be judged silent. |
-| `call_uncertain` | A service can't confirm that a call ended. It keeps the device for that call and starts nothing else. It carries the owner, model, how long, and what is queued in the same service. Shown at once, without a ten-minute wait. From model journals only: a reader's turn reads `uncertain` when this viewer doesn't recognise its state, which is not the service's word. | `attention` |
+| `call_uncertain` | A service can't confirm that a call ended. It keeps the device for that call and starts nothing else. It carries the owner, model, how long, and what is queued in the same service. Shown at once, without a ten-minute wait. From model journals, and from a reader's turn only when the service itself calls one of its calls uncertain (`state_reason: service_uncertain`). A reader's turn also reads `uncertain` when this viewer doesn't recognise its state or was shown only part of the turn, which is not the service's word. | `attention` |
 | `turns_ending_in_error` | A seat's rail turns on one thread ended in error three or more times in a row, the last within a day. It carries the count and the time since the last error. A turn that completes clears the count. | `attention` |
 | `turn_open_no_event` | A rail turn is open and its journal has had no event for thirty minutes, and less than a day: a turn silent for longer belongs to a holder that ended without closing it. A turn waiting in a queue looks the same, so read it with the row above. | `info` |
 

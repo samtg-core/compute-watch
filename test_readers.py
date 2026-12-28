@@ -138,4 +138,160 @@ class ModelServiceReaderTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(reader.ReadError):
                 reader.settings({**SETTING,**change})
 
+def summary(turn,calls,delivered,turn_state='active',status='complete',latest='x',**extra):
+    row={'seq':turn,'seat':'seat-'+str(turn),'model':'demo:lane-a','grant':'grant'+str(turn),'turn_state':turn_state,
+        'worker':'w','calls':calls,'delivered':delivered,'complete':delivered,'failed':0,'queued':0,'running':0,
+        'shown':1,'first_accepted':'2026-01-02T01:00:00.000+00:00','last_accepted':'2026-01-02T03:29:00.000+00:00',
+        'generation':2,'generations':2,'revisions':2,'restored':0,
+        'latest':{'id':latest,'status':status,'attempt':calls,'delivered':0,'lease':'lease_'+str(turn)},'intent':'PRIVATE'}
+    row.update(extra);return row
+
+def bounded(calls,turns,**view):
+    """A bounded view as a service's reader prints it: invented ids throughout."""
+    return document(calls=calls,turns=turns,view={'mode':'bounded','version':2,'reader':'r','tail':40,
+        'complete':True,'fits':True,'rows':len(calls),'folded':0,
+        'omitted':{'calls':0,'turns':0,'images':0,'by_class':{}},**view})
+
+class BoundedViewTests(unittest.TestCase):
+    def setUp(self):
+        self.setting=reader.settings(SETTING)
+
+    def long_turn(self,n=6000):
+        """One open turn of n delivered calls, a call with no receipt, and three waiters."""
+        calls=[call(f'a{i}',1,'complete','active',i) for i in range(n-35,n+1)]
+        calls.append(call('lost',1,'complete','active',n+1,delivered=0))
+        calls+=[call(f'w{t}',t,'queued','waiting') for t in (2,3,4)]
+        turns=[summary(1,n+1,n,latest='lost'),*[summary(t,1,0,'waiting','queued',latest=f'w{t}',
+            first_accepted='2026-01-02T03:13:05.000+00:00',last_accepted='2026-01-02T03:13:05.000+00:00',
+            generation=None,generations=0) for t in (2,3,4)]]
+        return bounded(calls,turns,folded=n-36)
+
+    def test_a_long_open_turn_three_waiters_and_a_lost_receipt_fit_and_count_exactly(self):
+        value=self.long_turn()
+        self.assertLess(len(json.dumps(value)),reader.MAX_BYTES//100)
+        result=reader.project(reader.parse(json.dumps(value)),self.setting)
+        rows=result['executions']
+        self.assertEqual({k:v['state'] for k,v in rows.items()},
+            {'turn-1':'held','turn-2':'queued','turn-3':'queued','turn-4':'queued'})
+        one=rows['turn-1']
+        # Exact from the summary: no "at least", and delivered is of the whole turn.
+        self.assertEqual((one['calls'],one['calls_seen'],one['delivered'],one['rows'],one['calls_exact']),(6001,6001,6000,37,True))
+        self.assertEqual(one['first_accepted'],reader._time('2026-01-02T01:00:00+00:00'))
+        self.assertEqual((one['generations'],one['call_state'],one['turn_state']),(2,'complete','active'))
+        self.assertNotIn('state_reason',one)
+        self.assertEqual(result['coverage'],{'mode':'bounded','complete':True,'folded':5964,
+            'omitted_calls':0,'omitted_turns':0,'omitted_images':0})
+        self.assertNotIn('PRIVATE',json.dumps(result))
+
+    def test_the_same_turn_as_a_plain_tail_is_refused_which_is_the_failure_this_prevents(self):
+        rows=[call(f'a{i}',1,'complete','active',i) for i in range(1,6002)]
+        with self.assertRaises(reader.ReadError):
+            reader.project(document(calls=rows),self.setting)
+
+    def test_a_plain_tail_document_projects_as_before(self):
+        result=reader.project(document(),self.setting)
+        self.assertNotIn('coverage',result)
+        self.assertNotIn('calls_exact',result['executions']['turn-1'])
+        self.assertEqual((result['executions']['turn-4']['calls'],result['executions']['turn-4']['calls_seen']),(7,1))
+        # The one addition: a turn in a state this viewer doesn't know says that is why.
+        self.assertEqual({k:v.get('state_reason') for k,v in result['executions'].items() if v['state']=='uncertain'},
+            {'turn-9':'unrecognised','turn-10':'unrecognised'})
+
+    def test_calls_turn_summaries_and_image_jobs_left_out_are_three_counts_never_one(self):
+        # 2,504 one-call waiting turns, 2,000 shown: 504 calls and the same 504 turns' summaries.
+        calls=[call(f'w{t}',t,'queued','waiting') for t in range(1,2001)]
+        turns=[summary(t,1,0,'waiting','queued',latest=f'w{t}') for t in range(1,2001)]
+        value=bounded(calls,turns,complete=False,omitted={'calls':504,'turns':504,'images':2,'by_class':{'waiting':504,'open_images':2}})
+        cover=reader.project(value,self.setting)['coverage']
+        self.assertEqual((cover['complete'],cover['omitted_calls'],cover['omitted_turns'],cover['omitted_images']),(False,504,504,2))
+        self.assertNotIn(1008,cover.values());self.assertNotIn(1010,cover.values())
+        self.assertNotIn('omitted',cover)   # there is no single "missing" number
+
+    def test_a_turn_summarised_with_no_rows_is_unknown_and_stays_listed(self):
+        value=self.long_turn()
+        value['calls']=[c for c in value['calls'] if c['id']!='w4']
+        value['view'].update(complete=False,omitted={'calls':1,'turns':0,'images':0,'by_class':{'waiting':1}})
+        result=reader.project(value,self.setting)
+        four=result['executions']['turn-4']
+        self.assertEqual((four['state'],four['state_reason'],four['owner'],four['calls'],four['rows'],four['turn_state']),
+            ('uncertain','partial_view','seat-4',1,0,'waiting'))
+
+    def test_a_turn_whose_latest_call_is_not_shown_makes_no_held_claim(self):
+        # One slot, two mandatory rows of one open turn: the earlier call, complete with
+        # no receipt, is shown; the later running call is only named by the summary.
+        early=call('early',1,'complete','active',5,delivered=0,accepted='2026-01-02T02:00:00.000+00:00')
+        value=bounded([early],[summary(1,6,4,status='running',latest='later',last_accepted='2026-01-02T03:20:00.000+00:00')],
+            complete=False,omitted={'calls':1,'turns':0,'images':0,'by_class':{'started':1}})
+        row=reader.project(value,self.setting)['executions']['turn-1']
+        # Without the guard this read "held" since 02:00: a silent holder that is in fact running.
+        self.assertEqual((row['state'],row['state_reason'],row['call_state']),('uncertain','partial_view','running'))
+        self.assertEqual(row['latest_accepted'],reader._time('2026-01-02T03:20:00+00:00'))
+        self.assertEqual((row['calls'],row['rows']),(6,1))
+        # Shown, the same later call gives the turn its real state.
+        later=call('later',1,'running','active',6,accepted='2026-01-02T03:20:00.000+00:00')
+        whole=bounded([early,later],[summary(1,6,4,status='running',latest='later')])
+        self.assertEqual(reader.project(whole,self.setting)['executions']['turn-1']['state'],'running')
+        # A view that calls itself complete while hiding a turn's latest call is refused.
+        with self.assertRaises(reader.ReadError):
+            reader.project(bounded([early],[summary(1,6,4,status='running',latest='later')]),self.setting)
+        # A finished turn is not an open question: its old undelivered row may stand alone.
+        done=call('old',1,'failed','done',2,delivered=0)
+        closed=bounded([done],[summary(1,9,8,'done','complete',latest='last')])
+        self.assertEqual(reader.project(closed,self.setting)['executions']['turn-1']['state'],'failed')
+
+    def test_a_call_the_service_calls_uncertain_is_not_the_same_as_an_unrecognised_one(self):
+        calls=[call('u1',1,'uncertain','active',3,delivered=0),call('p1',2,'paused','active',1),
+               call('e1',3,'uncertain','active',1,delivered=0),call('e2',3,'queued','active'),
+               call('d1',4,'uncertain','done',1,delivered=0)]
+        turns=[summary(1,3,2,status='uncertain',latest='u1'),summary(2,1,1,status='paused',latest='p1'),
+               summary(3,2,0,status='queued',latest='e2'),summary(4,1,0,'done','uncertain',latest='d1')]
+        rows=reader.project(bounded(calls,turns),self.setting)['executions']
+        self.assertEqual({k:(v['state'],v.get('state_reason')) for k,v in rows.items()},
+            {'turn-1':('uncertain','service_uncertain'),'turn-2':('uncertain','unrecognised'),
+             'turn-3':('uncertain','service_uncertain'),   # an earlier call of the open turn is uncertain
+             'turn-4':('uncertain','service_uncertain')})  # its only call never resolved
+        self.assertEqual((rows['turn-1']['call_state'],rows['turn-2']['call_state']),('uncertain',None))
+
+    def test_the_services_own_uncertain_turn_keeps_its_word(self):
+        # The service marks turn and call uncertain together. A turn marked
+        # uncertain whose latest call reads complete is still the service's finding.
+        calls=[call('a1',1,'uncertain','uncertain',2,delivered=0),call('b1',2,'complete','uncertain',1)]
+        turns=[summary(1,2,1,'uncertain','uncertain',latest='a1'),summary(2,1,1,'uncertain','complete',latest='b1')]
+        rows=reader.project(bounded(calls,turns),self.setting)['executions']
+        self.assertEqual({k:(v['state'],v['state_reason'],v['turn_state']) for k,v in rows.items()},
+            {'turn-1':('uncertain','service_uncertain','uncertain'),
+             'turn-2':('uncertain','service_uncertain','uncertain')})
+        plain=reader.project({k:v for k,v in bounded(calls,turns).items() if k not in('view','turns')},self.setting)['executions']
+        self.assertEqual({k:(v['state'],v['state_reason'],v['turn_state']) for k,v in plain.items()},
+            {'turn-1':('uncertain','service_uncertain','uncertain'),
+             'turn-2':('uncertain','service_uncertain','uncertain')})
+
+    def test_a_view_that_does_not_fit_is_refused_not_read_as_an_empty_queue(self):
+        value=bounded([],[],complete=False,fits=False,omitted={'calls':4,'turns':4,'images':0,'by_class':{}})
+        with self.assertRaises(reader.ReadError) as caught:
+            reader.project(value,self.setting)
+        self.assertEqual(str(caught.exception),'reader view does not fit its limit')
+
+    def test_a_malformed_bounded_view_is_refused(self):
+        good=self.long_turn()
+        def change(**kw):
+            value=json.loads(json.dumps(good));value.update(kw);return value
+        def view(**kw):
+            value=json.loads(json.dumps(good));value['view'].update(kw);return value
+        for label,value in {'no summaries':{k:v for k,v in good.items() if k!='turns'},
+                'summaries not a list':change(turns={}),'summary not an object':change(turns=['x']),
+                'coverage not stated':view(complete='yes'),'fit not stated':view(fits=None),
+                'no omitted counts':view(omitted=None),'one total instead of units':view(omitted={'waiting':3}),
+                'complete with rows left out':view(omitted={'calls':1,'turns':0,'images':0}),
+                'incomplete with nothing left out':view(complete=False),
+                'summary without counts':change(turns=[summary(1,None,0)]),
+                'more delivered than calls':change(turns=[summary(1,5,6)]),
+                'fewer calls than rows':change(turns=[summary(1,3,3,latest='lost')]+good['turns'][1:]),
+                'another seat':change(turns=[summary(1,6001,6000,latest='lost',seat='other')]+good['turns'][1:]),
+                'turn twice':change(turns=good['turns']+[summary(1,6001,6000,latest='lost')]),
+                'complete but a turn has no rows':change(turns=good['turns']+[summary(9,4,4)]),
+                'too many summaries':change(turns=[summary(n,1,1) for n in range(reader.MAX_CALLS+1)])}.items():
+            with self.subTest(label), self.assertRaises(reader.ReadError):
+                reader.project(value,self.setting)
+
 if __name__=='__main__':unittest.main()

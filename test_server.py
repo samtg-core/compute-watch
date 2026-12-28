@@ -275,6 +275,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(saved[source['source_id']]['reader'],'model-service-reader')
         self.assertEqual(s.DB.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)  # a sample invents no lifecycle
 
+    def test_a_bounded_view_that_left_rows_out_marks_its_source_incomplete(self):
+        setting,document=self.reader_fixture()
+        view={'mode':'bounded','version':2,'complete':False,'fits':True,'folded':0,'omitted':{'calls':7,'turns':5,'images':1}}
+        last={c['seq']:c for c in document['calls']}
+        turns=[{'seq':n,'seat':c['seat'],'calls':9,'delivered':1,'turn_state':c['turn_state'],
+                'latest':{'id':c['id'],'status':c['status']}} for n,c in sorted(last.items())]
+        with patch.object(s,'ssh',return_value=json.dumps({**document,'view':view,'turns':turns})):
+            s.model_service_polls(setting,cycles=1)
+        source=s.SOURCES['queue:host-a-service']
+        self.assertEqual((source['ok'],source['incomplete']),(True,{'calls':7,'turns':5,'images':1}))
+        self.assertEqual(s.browser_snapshot(True)['attention']['judged']['queues_incomplete'],
+            {'queue:host-a-service':{'calls':7,'turns':5,'images':1}})
+        whole={**view,'complete':True,'omitted':{'calls':0,'turns':0,'images':0}}
+        with patch.object(s,'ssh',return_value=json.dumps({**document,'view':whole,'turns':turns})):
+            s.model_service_polls(setting,cycles=1)
+        self.assertNotIn('incomplete',s.SOURCES['queue:host-a-service'])   # cleared by the next complete read
+        # A view that could not fit at all: the source is not judged, and the last good rows stay.
+        rows=dict(s.CURRENT['queues'][source['source_id']]['executions'])
+        unfit={**document,'calls':[],'turns':[],'view':{**view,'fits':False,'omitted':{'calls':9,'turns':4,'images':0}}}
+        with patch.object(s,'ssh',return_value=json.dumps(unfit)):
+            s.model_service_polls(setting,cycles=1)
+        after=s.SOURCES['queue:host-a-service']
+        self.assertEqual((after['ok'],after['error']),(False,'reader view does not fit its limit'))
+        self.assertEqual(s.CURRENT['queues'][source['source_id']]['executions'],rows)   # not emptied
+        judged=s.browser_snapshot(True)['attention']['judged']
+        self.assertIn('queue:host-a-service',judged['queues_unknown']);self.assertNotIn('queue:host-a-service',judged['queues'])
+
     def test_failed_reads_keep_the_last_good_rows_and_sample_but_lose_coverage(self):
         setting,document=self.reader_fixture()
         import subprocess

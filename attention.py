@@ -98,12 +98,14 @@ def waiting_behind(current, sources, now):
 def uncertain_calls(current, sources, now):
     """A call its service can't confirm the end of. The service holds the device
     for it and starts nothing else, so it matters before anyone has waited.
-    Journal rows only: there it is the service's own word. A reader row reads
-    `uncertain` when this viewer doesn't recognise the turn's state."""
+    Only where it is the service's own word: a journal row, or a reader turn
+    whose call the service itself calls uncertain. A reader turn also reads
+    `uncertain` when this viewer doesn't recognise its state or was shown only
+    part of it. Those are not this finding."""
     items = list(_model_rows(current, sources, now))
     found = []
     for service, key, row, from_reader in sorted(items, key=lambda item: (_since(item[2]) or 0, item[1])):
-        if from_reader or row.get('state') != 'uncertain':
+        if row.get('state') != 'uncertain' or (from_reader and row.get('state_reason') != 'service_uncertain'):
             continue
         behind = [other for name, _, other, _ in items
                   if name == service and other.get('resource_id') == row['resource_id'] and other.get('state') == 'queued']
@@ -154,6 +156,9 @@ def derive(current, sources, now):
                       + rail_states(current, sources, now),
             'judged': {'queues': sorted(name for name in queues if _fresh(sources[name], now)),
                        'queues_unknown': sorted(name for name in queues if not _fresh(sources[name], now)),
+                       # Fresh, but its reader said it could not print every open call.
+                       'queues_incomplete': {name: sources[name]['incomplete'] for name in sorted(queues)
+                                             if _fresh(sources[name], now) and sources[name].get('incomplete') is not None},
                        'queued_without_time': undated(current, sources, now),
                        'rails': sorted(name for name in rails if _fresh(sources[name], now)),
                        'rails_unknown': sorted(name for name in rails if not _fresh(sources[name], now))},

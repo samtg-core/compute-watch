@@ -58,10 +58,25 @@ class AttentionTests(unittest.TestCase):
         view=a.derive(current,sources,NOW)
         self.assertEqual(view['judged']['queues_unknown'],['queue:host'])   # said, not shown as clean
         self.assertNotIn('queue:images',view['judged']['queues']+view['judged']['queues_unknown'])
+        self.assertEqual(view['judged']['queues_incomplete'],{})
+        left={'calls':504,'turns':504,'images':0}
+        current,sources=world(waiting);sources['queue:host']['incomplete']=left
+        self.assertEqual(a.derive(current,sources,NOW)['judged']['queues_incomplete'],{'queue:host':left})   # a reader that left rows out is said
+        sources['queue:host']['checked']=NOW-500
+        self.assertEqual(a.derive(current,sources,NOW)['judged']['queues_incomplete'],{})   # stale: already under unknown
         journal={'call-1':{'state':'queued','owner':'producer','resource_id':'host/gpu'}}  # no time at all
         self.assertEqual(self.one(journal),[])
         current,sources=world(journal)
         self.assertEqual(a.derive(current,sources,NOW)['judged']['queued_without_time'],{'host/model-service':1})
+
+    def test_a_reader_turn_is_an_uncertain_call_only_when_the_service_says_so(self):
+        rows={'turn-1':turn('uncertain','deepseek',6600,900,state_reason='service_uncertain'),
+              'turn-2':turn('uncertain','creative',6600,900,state_reason='unrecognised'),
+              'turn-3':turn('uncertain','producer',6600,900,state_reason='partial_view'),
+              'turn-4':turn('uncertain','older',6600,900)}
+        current,sources=world(rows)
+        found=a.uncertain_calls(current,sources,NOW)
+        self.assertEqual([(f['call'],f['owner'],f['uncertain_s']) for f in found],[('turn-1','deepseek',900)])
 
     def journal(self,state,owner,age):
         return {'state':state,'owner':owner,'model':'whisper','resource_id':'host/gpu','grant_id':'g','state_at':NOW-age}
