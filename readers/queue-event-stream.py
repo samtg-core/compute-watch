@@ -32,8 +32,11 @@ def read_baseline(path):
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA query_only=ON');db.execute('BEGIN')
         cursor=db.execute('SELECT COALESCE(MAX(seq),0) FROM metadata_events').fetchone()[0]
-        requests=[dict(row) for row in db.execute('''SELECT e.id,e.state,g.owner,g.id AS grant_id,g.resource,g.model
-            FROM executions e JOIN grants g ON e.grant_id=g.id''')]
+        # When a call reached its state. A journal without these columns still reads.
+        columns={row[1] for row in db.execute('PRAGMA table_info(executions)')}
+        times=''.join(',e.'+name for name in ('created','updated') if name in columns)
+        requests=[dict(row) for row in db.execute('SELECT e.id,e.state,g.owner,g.id AS grant_id,g.resource,g.model'
+            +times+' FROM executions e JOIN grants g ON e.grant_id=g.id')]
         db.rollback()
     return {'kind':'queue_baseline','observed_at':time.time(),'event_cursor':cursor,
             'requests':requests,'note':'Initial coherent state, not synthetic historical events'}

@@ -228,7 +228,7 @@ const waitRow={kind:'waiting_behind_turn',resource_id:'obelisk-services/gpu-0',w
 wallContext.A=waitRow;
 assert.deepEqual([...vm.runInContext('attentionText({...A,level:"info"})',wallContext)],
   ['Obelisk · 13 waiting, longest 2h · hermes-producer ×5, hermes-creative ×3','held by hermes-deepseek · ds41 · open 2h · this call running 60s']);
-assert.match(vm.runInContext('attentionText({...A,holders:[]})[1]',wallContext),/nothing visible is holding the device/);
+assert.match(vm.runInContext('attentionText({...A,level:"attention",holders:[]})[1]',wallContext),/nothing visible is holding the device/);
 assert.match(vm.runInContext('attentionText({...A,holders:[{...A.holders[0],state:"held"}]})[1]',wallContext),/open 2h · between calls · last call 60s ago$/);
 assert.match(vm.runInContext('attentionText({...A,holders:[{...A.holders[0],open_at_least:true}]})[1]',wallContext),/open at least 2h/);
 assert.equal(vm.runInContext('attentionText({kind:"turns_ending_in_error",seat:"producer",thread:"thread-2615",count:5,last_error_s:7200})',wallContext).join(' · '),
@@ -241,4 +241,10 @@ assert.equal(att.children[0].children[0].className,'warn');
 assert.match(wallText(att.children[1]),/queue:slice-next · source not fresh, so nothing is claimed/);
 vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[]}};renderAttention()',wallContext);
 assert.equal(att.hidden,true);
-console.log('10 wall derived-state checks passed');
+assert.match(vm.runInContext('attentionText({...A,level:"info",holders:[]})[1]',wallContext),/lists calls, not held turns/);
+assert.deepEqual([...vm.runInContext('attentionText({kind:"call_uncertain",resource_id:"claude-services-slice/gpu-0",service_id:"s/model-service",call:"d8ddb39151ff",owner:"claude-producer",model:"whisper",uncertain_s:21600,queued_behind:9,queued_owners:{"claude-producer":7,"samclaude-admin":2}})',wallContext)],
+  ["Slice · call uncertain for 6h · claude-producer · whisper","s/model-service can't confirm it ended · 9 queued in that service · claude-producer ×7, samclaude-admin ×2 · call d8ddb391"]);
+vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[],queued_without_time:{"s/model-service":3}}};renderAttention()',wallContext);
+assert.equal(att.hidden,false);   // queued calls with no time are said, not dropped
+assert.match(wallText(att.children[0]),/Queued, wait unknown\n[\s\S]*s\/model-service ×3/);
+console.log('14 wall derived-state checks passed');

@@ -20,6 +20,11 @@ class QueueReaderTests(unittest.TestCase):
             self.assertEqual(baseline['requests'][0]['resource'],'new-host/pool')
             self.assertEqual(baseline['requests'][0]['model'], 'model:lane-b')
             self.assertNotIn('PRIVATE',str(baseline))
+            self.assertNotIn('created',baseline['requests'][0])   # an older journal without times still reads
+            with sqlite3.connect(journal) as db:
+                db.executescript('ALTER TABLE executions ADD COLUMN created REAL; ALTER TABLE executions ADD COLUMN updated REAL; UPDATE executions SET created=10,updated=20;')
+            row=module.read_baseline(journal)['requests'][0]
+            self.assertEqual((row['created'],row['updated']),(10,20))
 
 
 import model_service_reader as reader

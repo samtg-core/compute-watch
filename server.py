@@ -165,7 +165,8 @@ def queue_baseline(row,source_id,service_id=None):
     with LOCK:
         state={'source_id':source_id,'service_id':service_id,'queue_kind':'model','baseline_cursor':row['event_cursor'],
             'executions':{r['id']:{'state':r['state'],'owner':r['owner'],'grant_id':r['grant_id'],
-                'resource_id':r.get('resource'), 'model':r.get('model')} for r in row['requests']},
+                'resource_id':r.get('resource'), 'model':r.get('model'),
+                'state_at':r.get('created') if r['state']=='queued' else r.get('updated')} for r in row['requests']},
             'baseline_observed_at':row['observed_at']}
         # A journal's baseline lists every call it still holds, finished or not.
         drop_finished(state['executions'])
@@ -211,7 +212,9 @@ def queue_event(row,source_id,service_id=None):
             replay=known is None and value['seq']<=state.get('last_event_seq',0)
             if value['seq']>max(state.get('baseline_cursor',0),previous) and not replay:
                 state['executions'][value['execution_id']]={'state':value['state'],'seq':value['seq'],
-                    'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource'), 'model':value.get('model')}
+                    'owner':value.get('owner'),'grant_id':value.get('grant_id'),'resource_id':value.get('resource'), 'model':value.get('model'),
+                    # A repeat of the same state doesn't restart its clock.
+                    'state_at':known['state_at'] if known and known['state']==value['state'] and known.get('state_at') is not None else value.get('at')}
                 if value['state'] not in QUEUE_LIVE_STATES:
                     drop_finished(state['executions'])
         if value['seq']>state.get('last_event_seq',0):

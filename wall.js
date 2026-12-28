@@ -143,15 +143,20 @@ function renderEvals() {
 // working (plain); a silent or unseen holder, or repeated errors, is marked.
 function attentionText(a) {
   const where = NAMES[a.resource_id] || a.resource_id;
+  if (a.kind === 'call_uncertain') {
+    const behind = Object.entries(a.queued_owners || {}).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', ');
+    return [`${where} · call uncertain ${a.uncertain_s == null ? '' : 'for ' + ago(a.uncertain_s) + ' '}· ${[a.owner || 'unknown', a.model].filter(Boolean).join(' · ')}`,
+      `${a.service_id} can't confirm it ended · ` + (a.queued_behind ? `${a.queued_behind} queued in that service · ${behind}` : 'nothing queued in that service') + ` · call ${String(a.call).slice(0, 8)}`];
+  }
   if (a.kind === 'waiting_behind_turn') {
     const who = Object.entries(a.waiting_owners || {}).map(([o, n]) => n > 1 ? `${o} ×${n}` : o).join(', ');
     const head = `${where} · ${a.waiting} waiting, longest ${ago(a.longest_wait_s)} · ${who}`;
-    if (!(a.holders || []).length) return [head, 'nothing visible is holding the device'];
+    if (!(a.holders || []).length) return [head, a.level === 'attention' ? 'nothing visible is holding the device' : 'holder not visible: this journal lists calls, not held turns'];
     const h = a.holders[0], more = a.holders.length > 1 ? ` +${a.holders.length - 1} more` : '';
     const since = h.last_call_s == null ? null : ago(h.last_call_s);
     const call = h.state === 'running' ? (since ? `this call running ${since}` : 'a call running')
       : (h.state === 'held' ? 'between calls' : 'state unknown') + (since ? ` · last call ${since} ago` : ' · last call unknown');
-    return [head, `held by ${[h.owner || 'unknown', h.model].filter(Boolean).join(' · ')}${more} · open ${h.open_at_least ? 'at least ' : ''}${ago(h.open_s)} · ${call}`];
+    return [head, `held by ${[h.owner || 'unknown', h.model].filter(Boolean).join(' · ')}${more} · open ${h.open_at_least ? 'at least ' : ''}${ago(h.open_s)} · ${call}`.replace(' · open unknown', '')];
   }
   const seat = `${a.seat}@${String(a.thread || '').replace('thread-', '')}`;
   if (a.kind === 'turns_ending_in_error') return [seat, `${a.count} turns in a row ended in error, last ${ago(a.last_error_s)} ago`];
@@ -161,7 +166,8 @@ function attentionText(a) {
 function renderAttention() {
   const view = state.attention, box = $('attention'), head = $('attention-head');
   const states = view?.states || [], unknown = [...(view?.judged?.queues_unknown || []), ...(view?.judged?.rails_unknown || [])];
-  box.hidden = head.hidden = !states.length && !unknown.length;
+  const undated = Object.entries(view?.judged?.queued_without_time || {});
+  box.hidden = head.hidden = !states.length && !unknown.length && !undated.length;
   const cards = states.map(a => {
     const card = el('div', null, 'card'), [title, detail] = attentionText(a);
     card.append(el('div', title, a.level === 'attention' ? 'warn' : ''), el('div', detail, 'row'));
@@ -170,6 +176,11 @@ function renderAttention() {
   if (unknown.length) {
     const card = el('div', null, 'card');
     card.append(el('div', 'Not judged'), el('div', unknown.join(', ') + ' · source not fresh, so nothing is claimed', 'row'));
+    cards.push(card);
+  }
+  if (undated.length) {
+    const card = el('div', null, 'card');
+    card.append(el('div', 'Queued, wait unknown'), el('div', undated.map(([s, n]) => `${s} ×${n}`).join(', '), 'row'));
     cards.push(card);
   }
   box.replaceChildren(...cards);
