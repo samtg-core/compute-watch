@@ -500,6 +500,17 @@ class Tests(unittest.TestCase):
         self.assertIn(f'done-{5*keep-1}',calls)  # the last listed are kept
         self.assertNotIn('done-0',calls)
 
+    def test_journal_calls_keep_the_time_they_reached_their_state(self):
+        call={'owner':'creative','grant_id':'g','resource':'host/gpu','model':'text','created':10.0,'updated':20.0}
+        s.queue_baseline({'event_cursor':1,'observed_at':30.0,'requests':[
+            {'id':'waiting','state':'queued',**call},{'id':'lost','state':'uncertain',**call},
+            {'id':'old','state':'queued','owner':'creative','grant_id':'g'}]},'source')
+        calls=s.CURRENT['queues']['source']['executions']
+        self.assertEqual([calls[k]['state_at'] for k in ('waiting','lost','old')],[10.0,20.0,None])
+        s.queue_event({'event':{'kind':'execution','execution_id':'waiting','grant_id':'g','owner':'creative','model':'text',
+            'resource':'host/gpu','reason':None,'state':'uncertain','seq':2,'at':40.0}},'source')
+        self.assertEqual((calls['waiting']['state'],calls['waiting']['state_at']),('uncertain',40.0))
+
     def test_a_failed_checkpoint_keeps_its_cursors_pending(self):
         s.PENDING_QUEUE_CURSORS.clear()
         self.addCleanup(s.PENDING_QUEUE_CURSORS.clear)

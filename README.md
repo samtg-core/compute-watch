@@ -359,15 +359,18 @@ thresholds.
 | `kind` | Meaning | `level` |
 | --- | --- | --- |
 | `waiting_behind_turn` | On one resource, turns have waited ten minutes or more for capacity. It carries how many, the longest wait, who is waiting, and each open turn on the device with how long it has been open (`open_at_least` when the reader's tail doesn't reach its first call) and when its latest call was accepted. | `info` while any holder has a call running, however long that call takes, or is between calls with one accepted in the last ten minutes. `attention` when every holder is between calls or in an unknown state with none accepted for ten minutes, or when no open turn is visible at all. A row carries when a call was accepted and nothing about generation, so a running call can't be judged silent. |
+| `call_uncertain` | A service can't confirm that a call ended. It keeps the device for that call and starts nothing else. It carries the owner, model, how long, and what is queued in the same service. Shown at once, without a ten-minute wait. | `attention` |
 | `turns_ending_in_error` | A seat's rail turns on one thread ended in error three or more times in a row, the last within a day. It carries the count and the time since the last error. A turn that completes clears the count. | `attention` |
 | `turn_open_no_event` | A rail turn is open and its journal has had no event for thirty minutes, and less than a day: a turn silent for longer belongs to a holder that ended without closing it. A turn waiting in a queue looks the same, so read it with the row above. | `info` |
 
 A state is derived only from a source read in the last 90 seconds. A queue or
 rail whose source is not fresh is listed under `judged.queues_unknown` or
 `judged.rails_unknown`, and the wall shows it as "Not judged": it is not a
-clean result. A waiting row needs its own accepted time, which model-service
-readers give and model journals don't, so journal calls are not judged for
-waits. Two states from the first design are not built, because the sources
+clean result. A wait is measured from a turn's latest accepted call, or for a
+model journal from when the call was queued. Queued calls with no time are
+counted under `judged.queued_without_time`, and the wall lists them. A journal
+lists calls and not the turns that hold a device between them, so journal calls
+waiting with no visible holder read plain. Two states from the first design are not built, because the sources
 don't carry them: a session pinning an old model, and a spike in a grant's
 dependent calls.
 

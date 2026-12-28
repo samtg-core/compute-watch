@@ -13,7 +13,8 @@ def world(executions,fresh=True,**agents):
     sources={'queue:host':{'ok':True,'checked':NOW-(5 if fresh else 500),'queue_kind':'model','source_id':'q1'},
              'queue:images':{'ok':True,'checked':NOW,'queue_kind':'image','source_id':'q2'},
              'rail:creative':{'ok':True,'checked':NOW-5}}
-    current={'queues':{'q1':{'service_id':'host/model-service','executions':executions}},**agents}
+    reader='model-service-reader' if any('latest_accepted' in r for r in executions.values()) else None
+    current={'queues':{'q1':{'service_id':'host/model-service','reader':reader,'executions':executions}},**agents}
     return current,sources
 
 
@@ -57,8 +58,33 @@ class AttentionTests(unittest.TestCase):
         view=a.derive(current,sources,NOW)
         self.assertEqual(view['judged']['queues_unknown'],['queue:host'])   # said, not shown as clean
         self.assertNotIn('queue:images',view['judged']['queues']+view['judged']['queues_unknown'])
-        journal={'call-1':{'state':'queued','owner':'producer','resource_id':'host/gpu'}}  # no accepted time
+        journal={'call-1':{'state':'queued','owner':'producer','resource_id':'host/gpu'}}  # no time at all
         self.assertEqual(self.one(journal),[])
+        current,sources=world(journal)
+        self.assertEqual(a.derive(current,sources,NOW)['judged']['queued_without_time'],{'host/model-service':1})
+
+    def journal(self,state,owner,age):
+        return {'state':state,'owner':owner,'model':'whisper','resource_id':'host/gpu','grant_id':'g','state_at':NOW-age}
+
+    def test_an_uncertain_journal_call_shows_at_once_with_what_is_queued_behind_it(self):
+        # 27 Dec: a failed transcription went uncertain and the gateway started nothing for hours.
+        calls={'d8dd':self.journal('uncertain','producer',5),'1ef9':self.journal('queued','producer',2)}
+        current,sources=world(calls)
+        first=a.derive(current,sources,NOW)['states']
+        self.assertEqual([x['kind'] for x in first],['call_uncertain'])       # before anyone has waited ten minutes
+        self.assertEqual((first[0]['level'],first[0]['owner'],first[0]['queued_behind'],first[0]['uncertain_s']),('attention','producer',1,5))
+        later={'d8dd':self.journal('uncertain','producer',21600),'1ef9':self.journal('queued','producer',21590),
+               'b525':self.journal('queued','admin',900)}
+        current,sources=world(later)
+        kinds={x['kind']:x for x in a.derive(current,sources,NOW)['states']}
+        self.assertEqual(kinds['call_uncertain']['queued_owners'],{'admin':1,'producer':1})
+        wait=kinds['waiting_behind_turn']
+        self.assertEqual((wait['level'],wait['waiting'],wait['longest_wait_s'],wait['holders'][0]['last_call_s']),('attention',2,21590,21600))
+
+    def test_journal_calls_waiting_with_no_visible_holder_are_shown_but_not_marked(self):
+        row=self.one({'1ef9':self.journal('queued','producer',900)})[0]
+        self.assertEqual((row['level'],row['waiting']),('info',1))   # a journal can't show a turn between calls
+        self.assertIn('not held turns',row['held_by'])
 
     def test_rail_states_errors_in_a_row_and_a_quiet_open_turn(self):
         agents={'creative@2615':{'seat':'creative','thread':'thread-2615','source':'rail:creative',
