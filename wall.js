@@ -181,7 +181,7 @@ function renderAttention() {
   }
   if (partial.length) {
     const card = el('div', null, 'card');
-    card.append(el('div', 'Incomplete read', 'warn'), el('div', partial.map(([s, n]) => `${s} · ${n} open calls or turns not shown by its reader`).join(', '), 'row'));
+    card.append(el('div', 'Incomplete read', 'warn'), el('div', partial.map(([s, n]) => `${s} · not shown by its reader: ${n.calls} open calls · ${n.turns} turn summaries · ${n.images} open image jobs`).join(', '), 'row'));
     cards.push(card);
   }
   if (undated.length) {

@@ -618,7 +618,8 @@ def model_service_read(setting, source_name):
             'service_id': setting['service_id'], 'resource_ids': setting['resource_ids']}
         if projection.get('coverage') and not projection['coverage']['complete']:
             # The read worked and its reader left mandatory rows out. Say so on the source.
-            SOURCES[source_name]['incomplete'] = projection['coverage']['omitted']
+            SOURCES[source_name]['incomplete'] = {unit: projection['coverage']['omitted_'+unit]
+                                                  for unit in ('calls', 'turns', 'images')}
     changed()
     return projection['observed_at']
 

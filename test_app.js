@@ -247,7 +247,8 @@ assert.deepEqual([...vm.runInContext('attentionText({kind:"call_uncertain",resou
 vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[],queued_without_time:{"s/model-service":3}}};renderAttention()',wallContext);
 assert.equal(att.hidden,false);   // queued calls with no time are said, not dropped
 assert.match(wallText(att.children[0]),/Queued, wait unknown\n[\s\S]*s\/model-service ×3/);
-vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[],queues_incomplete:{"queue:host":504}}};renderAttention()',wallContext);
+vm.runInContext('state.attention={states:[],judged:{queues_unknown:[],rails_unknown:[],queues_incomplete:{"queue:host":{calls:504,turns:504,images:2}}}};renderAttention()',wallContext);
 assert.equal(att.hidden,false);   // a reader that left open calls out is said, not shown as clean
-assert.match(wallText(att.children[0]),/Incomplete read\n[\s\S]*queue:host · 504 open calls or turns not shown by its reader/);
-console.log('16 wall derived-state checks passed');
+assert.match(wallText(att.children[0]),/Incomplete read\n[\s\S]*queue:host · not shown by its reader: 504 open calls · 504 turn summaries · 2 open image jobs/);
+assert.doesNotMatch(wallText(att.children[0]),/1008|1010/);   // units are never added
+console.log('17 wall derived-state checks passed');
