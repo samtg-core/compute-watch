@@ -20,7 +20,9 @@ TAIL = (1, 1000)
 # `uncertain` is a service's own word for a call it cannot confirm ended. It is
 # a known state, distinct from a status this viewer does not recognise.
 CALL_STATES = {'queued', 'running', 'complete', 'failed', 'cancelled', 'uncertain'}
-TURN_STATES = {'waiting', 'active', 'held', 'done', 'cancelled'}
+# The service sets turn and call to `uncertain` together when it can't
+# confirm an attempt ended; that is its own word, not an unknown one.
+TURN_STATES = {'waiting', 'active', 'held', 'done', 'cancelled', 'uncertain'}
 LIVE_STATES = ('queued', 'running', 'held', 'uncertain')
 _TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,159}')
 
@@ -197,7 +199,7 @@ def _turn_state(turn_states, latest):
     if None in turn_states or len(turn_states) != 1 or latest['status'] is None:
         return 'uncertain'
     turn_state = next(iter(turn_states))
-    if latest['status'] == 'uncertain':
+    if latest['status'] == 'uncertain' or turn_state == 'uncertain':
         # The service can't confirm this call ended. A closed turn doesn't
         # change that, so it is not reported complete.
         return 'uncertain'
@@ -259,7 +261,8 @@ def project(document, setting):
         executions[f'turn-{number}'] = {
             # Why a turn reads `uncertain`: the service's own word, or a state
             # this viewer does not recognise. They are not the same finding.
-            **({'state_reason': 'service_uncertain' if any(c['status'] == 'uncertain' for c in calls)
+            **({'state_reason': 'service_uncertain' if any(
+                c['status'] == 'uncertain' or c['turn_state'] == 'uncertain' for c in calls)
                 else 'unrecognised'} if state == 'uncertain' else {}),
             'state': state,
             'owner': latest['seat'], 'model': latest['model'],

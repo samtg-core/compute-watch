@@ -252,6 +252,20 @@ class BoundedViewTests(unittest.TestCase):
              'turn-4':('uncertain','service_uncertain')})  # its only call never resolved
         self.assertEqual((rows['turn-1']['call_state'],rows['turn-2']['call_state']),('uncertain',None))
 
+    def test_the_services_own_uncertain_turn_keeps_its_word(self):
+        # The service marks turn and call uncertain together. A turn marked
+        # uncertain whose latest call reads complete is still the service's finding.
+        calls=[call('a1',1,'uncertain','uncertain',2,delivered=0),call('b1',2,'complete','uncertain',1)]
+        turns=[summary(1,2,1,'uncertain','uncertain',latest='a1'),summary(2,1,1,'uncertain','complete',latest='b1')]
+        rows=reader.project(bounded(calls,turns),self.setting)['executions']
+        self.assertEqual({k:(v['state'],v['state_reason'],v['turn_state']) for k,v in rows.items()},
+            {'turn-1':('uncertain','service_uncertain','uncertain'),
+             'turn-2':('uncertain','service_uncertain','uncertain')})
+        plain=reader.project({k:v for k,v in bounded(calls,turns).items() if k not in('view','turns')},self.setting)['executions']
+        self.assertEqual({k:(v['state'],v['state_reason'],v['turn_state']) for k,v in plain.items()},
+            {'turn-1':('uncertain','service_uncertain','uncertain'),
+             'turn-2':('uncertain','service_uncertain','uncertain')})
+
     def test_a_view_that_does_not_fit_is_refused_not_read_as_an_empty_queue(self):
         value=bounded([],[],complete=False,fits=False,omitted={'calls':4,'turns':4,'images':0,'by_class':{}})
         with self.assertRaises(reader.ReadError) as caught:
